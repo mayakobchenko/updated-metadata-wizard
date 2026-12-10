@@ -730,8 +730,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
         if (!(await applyParsed(parsed))) { message.error('The reference data from the server is not available yet. Please try again in a moment.'); return }
       }
       const { added, changed } = await applyKgContent(kg, 'kg')           // the Knowledge Graph comes first
-      if (sourceChoice === 'kg' && draftExists) collab.resolve()             // the person chose to replace the saved draft: automatic saving continues
-      if ((changed && sourceChoice === 'both') || (sourceChoice === 'kg' && draftExists)) setEditTick((t) => t + 1)      // the draft takes over what came from the Knowledge Graph (automatic saving)
+      if (changed && sourceChoice === 'both') setEditTick((t) => t + 1)      // the draft takes over what came from the Knowledge Graph (automatic saving)
       message.success(changed ? `Taken from the Knowledge Graph: ${describeAdded(added)}.` : 'The Knowledge Graph had nothing to add to the form.', 8)
       // only the Knowledge Graph was loaded and no draft exists yet: suggest keeping what was loaded in the Collab drive
       if (!draftExists && collab.available) setSuggestSave(true)
@@ -948,7 +947,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
         onCancel={() => setSourceOpen(false)}
         footer={[
           <Button key="skip" onClick={() => setSourceOpen(false)}>Start without loading</Button>,
-          <Button key="load" type="primary" disabled={!sourceChoice || kg.status === 'loading'} loading={sourceBusy} onClick={applySource}>{sourceChoice === 'kg' && draftExists ? 'Load and replace the saved draft' : 'Load'}</Button>,
+          <Button key="load" type="primary" disabled={!sourceChoice || kg.status === 'loading'} loading={sourceBusy} onClick={applySource}>Load</Button>,
         ]}
       >
         <p style={{ marginTop: 0, fontSize: 13, color: '#555' }}>
@@ -980,7 +979,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
           <Radio.Group value={sourceChoice} onChange={(e) => setSourceChoice(e.target.value)} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {draftExists && kgHasContent && <Radio value="both"><b>The Knowledge Graph first, plus what is only in the draft</b> (recommended): everything that is in the Knowledge Graph is loaded and wins where it has a value, because a curator may have corrected it. What only the draft or the Nettskjema answer has is added. Entries are matched by their Knowledge Graph id, so nothing is created twice. The draft in the Collab drive is updated to match.</Radio>}
             {draftExists && <Radio value="draft">The draft of the Collab drive only (you see what it contains first)</Radio>}
-            {kgHasContent && <Radio value="kg"><b>The Knowledge Graph only</b>{draftExists ? ': the form is filled from the Knowledge Graph alone, and the saved draft in the Collab drive is replaced by it when automatic saving continues. Whatever is only in the draft is lost, so click Download draft first if you want to keep a copy.' : ''}</Radio>}
+            {kgHasContent && !draftExists && <Radio value="kg">The Knowledge Graph</Radio>}
           </Radio.Group>
         ) : kg.status !== 'loading' && kg.status !== 'idle' ? (
           <Text type="secondary" style={{ fontSize: 13 }}>There is nothing to load yet. Fill in the form as usual.</Text>
