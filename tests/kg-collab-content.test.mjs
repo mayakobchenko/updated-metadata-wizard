@@ -48,7 +48,7 @@ test('reads the dataset version, the parent dataset, persons and the collab subj
   const r = await fetchCollabContent('tok', DSV.toUpperCase())
   assert.equal(r.data.dataset1.dataTitle, 'Title')
   assert.equal(r.data.dataset1.briefSummary, 'Summary')           // from the Dataset, found through the neighbours
-  assert.deepEqual(r.data.custodian, { firstName: 'Ann', familyName: 'Lee', orcid: '0000-0001-0000-0000' })
+  assert.deepEqual(r.data.custodian, { firstName: 'Ann', familyName: 'Lee', orcid: '0000-0001-0000-0000', kgId: KG + id(1) })
   assert.equal(r.data.subjectMetadata.subjects[0].subjectID, 'sub-1')
   assert.equal(r.data.subjectMetadata.subjects[0].states[0].age, '5')
   assert.equal(r.data.subjectMetadata.tissueSamples[0].sampleID, 'ts-1')

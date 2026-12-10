@@ -459,3 +459,14 @@ for (const copyFirst of [true, false]) {
     assert.match(output.failures[0].error, /same label as .*another entry of the form/)
   })
 }
+
+test('an author that carries the kgId of its Person is that Person, whatever the name in the form; a stale kgId falls back to the name', { skip: noPython }, () => {
+  const person = kgInstance(5, 'Person', { givenName: 'Ann', familyName: 'Lee' })
+  const form = (kgId) => ({ contribution: { authors: [{ id: 1, kgId, isCustom: true, firstName: 'Anne', lastName: 'Leigh', orcid: '' }] } })
+  const tracked = runUpload({ form: form(KG + uuid(5)), instances: [person] })
+  assert.deepEqual(tracked.ofType('Person').map(i => i['@id']), [KG + uuid(5)])            // no second Person was created
+  const dataset = tracked.byId[DATASET]
+  assert.deepEqual(dataset[V + 'author'], [{ '@id': KG + uuid(5) }])
+  const stale = runUpload({ form: form(KG + uuid(99)), instances: [person] })
+  assert.equal(stale.ofType('Person').length, 2)                                            // the kgId is gone: looked up by name, created
+})

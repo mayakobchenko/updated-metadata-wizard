@@ -723,8 +723,9 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
         figuresToApply.current = await collab.loadFigures().catch(() => null)
         if (!(await applyParsed(parsed))) { message.error('The reference data from the server is not available yet. Please try again in a moment.'); return }
       }
-      const { added, changed } = await applyKgContent(kg, sourceChoice === 'kg' ? 'kg' : 'base')
-      message.success(changed ? `Added from the Knowledge Graph: ${describeAdded(added)}.` : 'The Knowledge Graph had nothing to add to the form.', 8)
+      const { added, changed } = await applyKgContent(kg, 'kg')           // the Knowledge Graph comes first
+      if (changed && sourceChoice === 'both') setEditTick((t) => t + 1)      // the draft takes over what came from the Knowledge Graph (automatic saving)
+      message.success(changed ? `Taken from the Knowledge Graph: ${describeAdded(added)}.` : 'The Knowledge Graph had nothing to add to the form.', 8)
       // only the Knowledge Graph was loaded and no draft exists yet: suggest keeping what was loaded in the Collab drive
       if (!draftExists && collab.available) setSuggestSave(true)
       setSourceOpen(false)
@@ -966,7 +967,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
         </div>
         {(draftExists || kgHasContent) ? (
           <Radio.Group value={sourceChoice} onChange={(e) => setSourceChoice(e.target.value)} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {draftExists && kgHasContent && <Radio value="both"><b>The draft, plus what is only in the Knowledge Graph</b> (recommended): the draft is loaded first; subjects, authors and other entries that are in the Knowledge Graph but not in the draft are added. Nothing of the draft is replaced.</Radio>}
+            {draftExists && kgHasContent && <Radio value="both"><b>The Knowledge Graph first, plus what is only in the draft</b> (recommended): everything that is in the Knowledge Graph is loaded and wins where it has a value, because a curator may have corrected it. What only the draft or the Nettskjema answer has is added. Entries are matched by their Knowledge Graph id, so nothing is created twice. The draft in the Collab drive is updated to match.</Radio>}
             {draftExists && <Radio value="draft">The draft of the Collab drive only (you see what it contains first)</Radio>}
             {kgHasContent && <Radio value="kg">The Knowledge Graph only{draftExists ? ' (the saved draft stays in the Collab drive; automatic saving stays paused until you decide about it)' : ''}</Radio>}
           </Radio.Group>
