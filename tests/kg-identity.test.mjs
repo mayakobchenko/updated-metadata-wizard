@@ -128,3 +128,15 @@ test('the deleted and the kept instances of an upload become one line each', () 
     'sub-2 (Subject): not deleted. Still linked from: x.',
   ])
 })
+
+test('groups, collections, samples and their states are tracked and found as removed', () => {
+  const full = {
+    subjectGroups: [{ kgId: 'K/g1', name: 'G', groupState: { kgId: 'K/gs1', lookupLabel: 'gs' }, subjects: [{ kgId: 'K/s1', subjectID: 's', states: [{ kgId: 'K/ss1' }] }] }],
+    tissueSamples: [{ kgId: 'K/t1', sampleID: 't', states: [{ kgId: 'K/ts1' }] }],
+    tissueCollections: [{ kgId: 'K/c1', collectionID: 'c', collectionState: { kgId: 'K/cs1' }, samples: [{ kgId: 'K/t2', sampleID: 't2', states: [] }] }],
+  }
+  const tracked = trackKgIds(full)
+  assert.deepEqual(tracked.kgLoaded.map(e => e.kgId).sort(), ['K/c1', 'K/cs1', 'K/g1', 'K/gs1', 'K/s1', 'K/ss1', 'K/t1', 'K/t2', 'K/ts1'])
+  const after = { ...tracked, subjectGroups: [], tissueSamples: [{ kgId: 'K/t1', sampleID: 't', states: [] }], tissueCollections: [{ kgId: 'K/c1', collectionID: 'c', samples: [] }] }
+  assert.deepEqual(removedKgEntries(after).map(e => e.kgId).sort(), ['K/cs1', 'K/g1', 'K/gs1', 'K/s1', 'K/ss1', 'K/t2', 'K/ts1'])
+})

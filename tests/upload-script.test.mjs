@@ -554,3 +554,38 @@ test('an instance in another space or of another type is not deleted', { skip: n
   assert.ok(byId[uuid(3)] && byId[uuid(4)])
   assert.deepEqual(output.notDeleted.map(d => d.reason).sort(), ["It is in another space than this dataset's collab space.", 'It is not a subject, tissue sample or one of their states.'])
 })
+
+test('groups, collections, tissue samples and their states the person removed are deleted', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: {
+      removedKg: removedKg(
+        [12, 'not loaded', 'group state'], [30, 'ts', 'tissue sample'], [31, 'ts fresh', 'tissue sample state'],
+        [22, 'old', 'tissue sample collection'], [23, 'old state', 'collection state'],
+        [13, 'Old group', 'subject group'], [14, 'Old group state', 'group state']),
+      subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: loaded([11, 'Patients state'], [12, 'not loaded']), name: 'Patients',
+        groupState: { kgId: KG + uuid(11), lookupLabel: 'Patients state' }, subjects: [] }],
+      tissueCollections: [{ id: 2, kgId: KG + uuid(20), loadedStates: loaded([21, 'slices state']), collectionID: 'slices',
+        collectionState: { kgId: KG + uuid(21), lookupLabel: 'slices state' }, samples: [] }],
+    } },
+    instances: [
+      kgInstance(10, 'SubjectGroup', { lookupLabel: 'Patients', studiedState: [ref(11), ref(12)] }),
+      kgInstance(11, 'SubjectGroupState', { lookupLabel: 'Patients state' }),
+      kgInstance(12, 'SubjectGroupState', { lookupLabel: 'not loaded' }),
+      kgInstance(13, 'SubjectGroup', { lookupLabel: 'Old group', studiedState: [ref(14)] }),
+      kgInstance(14, 'SubjectGroupState', { lookupLabel: 'Old group state' }),
+      kgInstance(20, 'TissueSampleCollection', { lookupLabel: 'slices', studiedState: [ref(21)] }),
+      kgInstance(21, 'TissueSampleCollectionState', { lookupLabel: 'slices state' }),
+      kgInstance(22, 'TissueSampleCollection', { lookupLabel: 'old', studiedState: [ref(23)] }),
+      kgInstance(23, 'TissueSampleCollectionState', { lookupLabel: 'old state' }),
+      kgInstance(30, 'TissueSample', { lookupLabel: 'ts', studiedState: [ref(31)] }),
+      kgInstance(31, 'TissueSampleState', { lookupLabel: 'ts fresh' }),
+    ],
+    dsvProps: { studiedSpecimen: [ref(10), ref(13), ref(20), ref(22), ref(30)] },
+  })
+  for (const n of [12, 13, 14, 22, 23, 30, 31]) assert.ok(!byId[uuid(n)], `${n} is deleted`)
+  for (const n of [10, 11, 20, 21]) assert.ok(byId[uuid(n)], `${n} stays`)
+  assert.deepEqual(specimensOf(byId), [KG + uuid(10), KG + uuid(20)])
+  assert.deepEqual(output.deleted.map(d => d.type).sort(), [
+    'SubjectGroup', 'SubjectGroupState', 'SubjectGroupState', 'TissueSample', 'TissueSampleCollection', 'TissueSampleCollectionState', 'TissueSampleState'])
+  assert.deepEqual(output.notDeleted, [])
+})
