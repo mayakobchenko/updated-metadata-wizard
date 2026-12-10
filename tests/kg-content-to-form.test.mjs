@@ -49,7 +49,7 @@ test('dataset version, dataset, persons and copyright become form data', () => {
   assert.equal(data.dataset1.embargo, false)                    // id(0x897dc2af) is not the embargo access id
   assert.deepEqual(data.dataset2.relatedPublications.map(p => p.newPublication), ['10.1000/xyz'])
   assert.deepEqual(data.dataset2.supportChannels.map(c => c.newChannel), ['a@b.no'])
-  assert.deepEqual(data.custodian, { firstName: 'Christian', familyName: 'Vanhove', orcid: '0000-0002-3988-5980' })
+  assert.deepEqual(data.custodian, { firstName: 'Christian', familyName: 'Vanhove', orcid: '0000-0002-3988-5980', kgId: KG + id(1) })   // the person is tracked by its instance
   // the custodian is the 2nd author: position 2, and not repeated in the plain author list
   assert.equal(data.contribution.custodianPosition, 2)
   assert.deepEqual(data.contribution.authors.map(a => a.lastName), ['Lajtos'])

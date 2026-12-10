@@ -689,13 +689,43 @@ def ensure_person_has_orcid(person_url, orcid_url):
         print(f"DEBUG ensure_person_has_orcid error: {e}", file=sys.stderr)
 
 
-def resolve_person(first_name, family_name, orcid=None, create_if_missing=True):
+def get_instance(instance_uuid):
     """
+    The KG payload of one instance (IN_PROGRESS stage), or None if the KG
+    answers 404. Raises KGLookupError if the KG could not be asked.
+    """
+    headers = {"accept": "application/json", "Authorization": "Bearer " + personal_token}
+    resp = kg_get_with_retry(f"{KG_API}{instance_uuid}?stage=IN_PROGRESS", headers, not_found_ok=True)
+    if resp.status_code == 404:
+        return None
+    return resp.json().get("data") or {}
+
+
+def person_by_kg_id(kg_id):
+    """The URL of the Person instance a form entry was loaded from (its kgId), when that instance still exists and is a
+    Person; None otherwise (then the person is looked up by name and ORCID as before). Raises KGLookupError if the KG
+    could not be asked."""
+    if not (isinstance(kg_id, str) and kg_id.startswith(KG_PREFIX)):
+        return None
+    payload = get_instance(kg_id.split("/")[-1])
+    types = (payload or {}).get("@type") or []
+    types = types if isinstance(types, list) else [types]
+    return kg_id if any(str(t).endswith("/Person") for t in types) else None
+
+
+def resolve_person(first_name, family_name, orcid=None, create_if_missing=True, kg_id=None):
+    """
+    A person that carries the kgId of its KG instance is that instance (a curator may have corrected the name there);
+    only a person without a (valid) kgId is looked up by name / ORCID and created if it is not found.
+
     Raises KGLookupError if the collab-space existence check could not be
     completed — callers MUST catch this and skip, not treat it as "not
     found", since falling through to create_person() here would create a
     duplicate Person if one already existed but just couldn't be confirmed.
     """
+    by_id = person_by_kg_id(kg_id)
+    if by_id:
+        return by_id
     url = find_person_uuid(first_name, family_name, orcid)
     if url:
         return url
@@ -955,7 +985,8 @@ for author_idx, entry in enumerate(data.get("contribution", {}).get("authors", [
                 entry.get("firstName", ""),
                 entry.get("lastName",  ""),
                 normalize_orcid(entry.get("orcid", "")),
-                create_if_missing=True
+                create_if_missing=True,
+                kg_id=entry.get("kgId"),
             )
         except KGLookupError as e:
             author_name = f"{entry.get('firstName', '')} {entry.get('lastName', '')}".strip(
@@ -982,7 +1013,8 @@ try:
         first_name=custodian_data.get("firstName",  ""),
         family_name=custodian_data.get("familyName", ""),
         orcid=normalize_orcid(custodian_data.get("orcid", "")),
-        create_if_missing=True
+        create_if_missing=True,
+        kg_id=custodian_data.get("kgId"),
     )
 except KGLookupError as e:
     print(
@@ -1169,7 +1201,8 @@ def build_contribution_nodes(data):
                     entry.get("firstName", ""),
                     entry.get("lastName",  ""),
                     normalize_orcid(entry.get("orcid", "")),
-                    create_if_missing=True
+                    create_if_missing=True,
+                    kg_id=entry.get("kgId"),
                 )
             except KGLookupError as e:
                 contributor_name = f"{entry.get('firstName', '')} {entry.get('lastName', '')}".strip(
@@ -1371,18 +1404,6 @@ def as_list(value):
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
-
-
-def get_instance(instance_uuid):
-    """
-    The KG payload of one instance (IN_PROGRESS stage), or None if the KG
-    answers 404. Raises KGLookupError if the KG could not be asked.
-    """
-    headers = {"accept": "application/json", "Authorization": "Bearer " + personal_token}
-    resp = kg_get_with_retry(f"{KG_API}{instance_uuid}?stage=IN_PROGRESS", headers, not_found_ok=True)
-    if resp.status_code == 404:
-        return None
-    return resp.json().get("data") or {}
 
 
 def linked_state_uuids(payload):

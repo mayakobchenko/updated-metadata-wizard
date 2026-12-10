@@ -57,7 +57,7 @@ export function personFields(person, byId = {}) {
   const firstName = text(prop(person, 'givenName'))
   const lastName = text(prop(person, 'familyName'))
   if (!firstName && !lastName) return null
-  return { firstName, lastName, orcid: orcidOf(person, byId) }
+  return { firstName, lastName, orcid: orcidOf(person, byId), kgId: kgIdOf(person) }
 }
 
 // ── subjects ───────────────────────────────────────────────────────────────────
@@ -303,7 +303,7 @@ export function buildFormFromKg({ dsvId, dsv, dataset = null, byId = {}, subject
   // list becomes contribution.custodianPosition and it is removed from the plain author list.
   const custodianId = refs(dataset, 'custodian')[0]
   const custodian = personFields(byId[custodianId], byId)
-  if (custodian) data.custodian = { firstName: custodian.firstName, familyName: custodian.lastName, orcid: custodian.orcid }
+  if (custodian) data.custodian = { firstName: custodian.firstName, familyName: custodian.lastName, orcid: custodian.orcid, kgId: custodian.kgId }
   const contribution = {}
   const authorIds = refs(dataset, 'author')
   const authors = []
@@ -311,7 +311,7 @@ export function buildFormFromKg({ dsvId, dsv, dataset = null, byId = {}, subject
     if (id === custodianId) { contribution.custodianPosition = i + 1; return }
     const p = personFields(byId[id], byId)
     if (!p) return
-    authors.push({ id: newId(), isCustom: true, firstName: p.firstName, lastName: p.lastName, selectedAuthor: '', email: '', affiliationIds: [], contributions: [], orcid: p.orcid })
+    authors.push({ id: newId(), kgId: p.kgId, isCustom: true, firstName: p.firstName, lastName: p.lastName, selectedAuthor: '', email: '', affiliationIds: [], contributions: [], orcid: p.orcid })
   })
   if (authors.length) contribution.authors = authors
 
@@ -320,7 +320,7 @@ export function buildFormFromKg({ dsvId, dsv, dataset = null, byId = {}, subject
   for (const c of asArray(prop(dsv, 'otherContribution'))) {
     const p = personFields(byId[refs(c, 'contributor')[0]], byId)
     if (!p) continue
-    others.push({ id: newId(), isCustom: true, firstName: p.firstName, lastName: p.lastName, orcid: p.orcid, selectedOtherContr: '', contributionTypes: refs(c, 'type').map(kgUrl) })
+    others.push({ id: newId(), kgId: p.kgId, isCustom: true, firstName: p.firstName, lastName: p.lastName, orcid: p.orcid, selectedOtherContr: '', contributionTypes: refs(c, 'type').map(kgUrl) })
   }
   if (others.length) contribution.contributor = { othercontr: others }
   if (Object.keys(contribution).length) data.contribution = contribution

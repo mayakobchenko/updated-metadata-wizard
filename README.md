@@ -23,3 +23,8 @@ v3.2.0
 Report issues here on github or email: maya.kobchenko@medisin.uio.no
 
 
+
+
+## Documentation
+
+- [How submissions update the Knowledge Graph](docs/how-submissions-update-the-kg.md): what the wizard loads from the KG, how entries are tracked by their KG id, and what a submission overwrites.
