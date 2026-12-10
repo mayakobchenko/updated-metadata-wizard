@@ -28,6 +28,13 @@ const text = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(
 const refs = (inst, name) => asArray(prop(inst, name)).map(uuidOf).filter(Boolean)
 const hasType = (inst, type) => asArray(inst?.['@type']).includes(T + type)
 
+// Which KG instance a form entry came from. The upload patches that instance by its @id instead of searching for it by
+// lookup label (see python_upload_json.py). A loaded state also keeps the lookup label it was loaded with, and every
+// subject, sample, group and collection lists the states that were loaded with it (`loadedStates`): a state in that
+// list that the form no longer has is unlinked on upload, a state linked in the KG but not in that list stays linked.
+const kgIdOf = (inst) => { const u = uuidOf(inst?.['@id']); return u ? kgUrl(u) : '' }
+export const stateIdentity = (st) => ({ kgId: kgIdOf(st), lookupLabel: text(prop(st, 'lookupLabel')) })
+
 let counter = 0
 const newId = () => Date.now() + (counter++ % 1000) / 1000 + Math.random() / 1e6
 
@@ -50,7 +57,7 @@ export function personFields(person, byId = {}) {
   const firstName = text(prop(person, 'givenName'))
   const lastName = text(prop(person, 'familyName'))
   if (!firstName && !lastName) return null
-  return { firstName, lastName, orcid: orcidOf(person, byId) }
+  return { firstName, lastName, orcid: orcidOf(person, byId), kgId: kgIdOf(person) }
 }
 
 // ── subjects ───────────────────────────────────────────────────────────────────
@@ -104,6 +111,8 @@ export function subjectWithStateIds(subject, byId) {
   const handedness = states.map(s => refs(s, 'handedness')[0]).find(Boolean)
   const form = {
     id: newId(),
+    kgId: kgIdOf(subject),
+    loadedStates: states.map(stateIdentity),
     subjectID: text(prop(subject, 'lookupLabel')) || text(prop(subject, 'internalIdentifier')),
     bioSex: sex ? kgUrl(sex) : '',
     species,
@@ -125,6 +134,7 @@ export function subjectWithStateIds(subject, byId) {
       const cat = refs(st, 'ageCategory')[0]
       return {
         id: newId(),
+        ...stateIdentity(st),
         ageCategory: cat ? kgUrl(cat) : '',
         age: age.value, ageUnit: age.unit,
         weight: weight.value, weightUnit: weight.unit,
@@ -155,9 +165,12 @@ export function groupToForm(group, memberForms, byId) {
   const h = first(st, 'handedness')
   return {
     id: newId(),
+    kgId: kgIdOf(group),
+    loadedStates: st ? [stateIdentity(st)] : [],
     name: text(prop(group, 'lookupLabel')) || text(prop(group, 'internalIdentifier')),
     additionalRemarks: text(prop(group, 'additionalRemarks')),
     groupState: {
+      ...(st ? stateIdentity(st) : {}),
       ageCategory: refs(st, 'ageCategory').map(kgUrl),
       attribute: refs(st, 'attribute').map(kgUrl),
       handedness: h ? [h] : [],
@@ -176,6 +189,8 @@ export function sampleToForm(sample, byId, subjectStateIndex = new Map(), { link
   const origin = states.length ? refs(states[0], 'descendedFrom').map(id => subjectStateIndex.get(id)).find(Boolean) : null
   return {
     id: newId(),
+    kgId: kgIdOf(sample),
+    loadedStates: states.map(stateIdentity),
     sampleID: text(prop(sample, 'lookupLabel')) || text(prop(sample, 'internalIdentifier')),
     type: first(sample, 'type'),
     species, strain,
@@ -191,6 +206,7 @@ export function sampleToForm(sample, byId, subjectStateIndex = new Map(), { link
       const rel = quantity(st && prop(st, 'relativeTimeIndication'))
       return {
         id: newId(),
+        ...(st ? stateIdentity(st) : {}),
         age: age.value, ageUnit: age.unit, weight: weight.value, weightUnit: weight.unit,
         tissueSampleAttribute: st ? refs(st, 'attribute').map(kgUrl) : [],
         additionalRemarks: st ? text(prop(st, 'additionalRemarks')) : '',
@@ -206,11 +222,14 @@ export function collectionToForm(collection, memberForms, byId, subjectStateInde
   const origin = st ? refs(st, 'descendedFrom').map(id => subjectStateIndex.get(id)).find(Boolean) : null
   return {
     id: newId(),
+    kgId: kgIdOf(collection),
+    loadedStates: st ? [stateIdentity(st)] : [],
     collectionID: text(prop(collection, 'lookupLabel')) || text(prop(collection, 'internalIdentifier')),
     additionalRemarks: text(prop(collection, 'additionalRemarks')),
     linkedSubjectId: origin ? origin.subjectId : null,
     linkedSubjectStateId: origin ? origin.stateId : null,
     collectionState: {
+      ...(st ? stateIdentity(st) : {}),
       attribute: st ? refs(st, 'attribute').map(kgUrl) : [],
       ageMin: age.min, ageMinUnit: age.minUnit, ageMax: age.max, ageMaxUnit: age.maxUnit,
     },
@@ -284,7 +303,7 @@ export function buildFormFromKg({ dsvId, dsv, dataset = null, byId = {}, subject
   // list becomes contribution.custodianPosition and it is removed from the plain author list.
   const custodianId = refs(dataset, 'custodian')[0]
   const custodian = personFields(byId[custodianId], byId)
-  if (custodian) data.custodian = { firstName: custodian.firstName, familyName: custodian.lastName, orcid: custodian.orcid }
+  if (custodian) data.custodian = { firstName: custodian.firstName, familyName: custodian.lastName, orcid: custodian.orcid, kgId: custodian.kgId }
   const contribution = {}
   const authorIds = refs(dataset, 'author')
   const authors = []
@@ -292,7 +311,7 @@ export function buildFormFromKg({ dsvId, dsv, dataset = null, byId = {}, subject
     if (id === custodianId) { contribution.custodianPosition = i + 1; return }
     const p = personFields(byId[id], byId)
     if (!p) return
-    authors.push({ id: newId(), isCustom: true, firstName: p.firstName, lastName: p.lastName, selectedAuthor: '', email: '', affiliationIds: [], contributions: [], orcid: p.orcid })
+    authors.push({ id: newId(), kgId: p.kgId, isCustom: true, firstName: p.firstName, lastName: p.lastName, selectedAuthor: '', email: '', affiliationIds: [], contributions: [], orcid: p.orcid })
   })
   if (authors.length) contribution.authors = authors
 
@@ -301,7 +320,7 @@ export function buildFormFromKg({ dsvId, dsv, dataset = null, byId = {}, subject
   for (const c of asArray(prop(dsv, 'otherContribution'))) {
     const p = personFields(byId[refs(c, 'contributor')[0]], byId)
     if (!p) continue
-    others.push({ id: newId(), isCustom: true, firstName: p.firstName, lastName: p.lastName, orcid: p.orcid, selectedOtherContr: '', contributionTypes: refs(c, 'type').map(kgUrl) })
+    others.push({ id: newId(), kgId: p.kgId, isCustom: true, firstName: p.firstName, lastName: p.lastName, orcid: p.orcid, selectedOtherContr: '', contributionTypes: refs(c, 'type').map(kgUrl) })
   }
   if (others.length) contribution.contributor = { othercontr: others }
   if (Object.keys(contribution).length) data.contribution = contribution

@@ -32,18 +32,19 @@ class KGLookupError(Exception):
     pass
 
 
-def kg_get_with_retry(url, headers, max_retries=3, timeout_seconds=15):
+def kg_get_with_retry(url, headers, max_retries=3, timeout_seconds=15, not_found_ok=False):
     """
     GET with retries for transient network errors (DNS failures, connection
     resets, timeouts). Raises KGLookupError if every attempt fails, or if the
     server returns a non-2xx response after retries — either way, the caller
-    could not get a definitive answer and must not guess.
+    could not get a definitive answer and must not guess. With not_found_ok,
+    a 404 is a definitive answer and is returned at once.
     """
     last_error = None
     for attempt in range(1, max_retries + 1):
         try:
             resp = rq.get(url=url, headers=headers, timeout=timeout_seconds)
-            if resp.ok:
+            if resp.ok or (not_found_ok and resp.status_code == 404):
                 return resp
             last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
         except (rq.exceptions.ConnectionError, rq.exceptions.Timeout) as e:
@@ -236,7 +237,14 @@ def find_common_organization(name, orgs):
 _writes = {"ok": 0, "failed": 0}
 
 
-def KG_patch(entry_id, attr, space=None):
+def KG_patch(entry_id, attr, space=None, create_attr=None, create_if_missing=True):
+    """
+    PATCH `attr` onto the instance `entry_id` in `space` (default: the
+    dataset's collab space). On a 404 the instance is created with that id,
+    from `create_attr` when given (the full node, when `attr` leaves out
+    properties that only a new instance gets), else from `attr`. With
+    create_if_missing False the 404 is reported instead.
+    """
     use_space = space or EXPECTED_SPACE
     try:
         payload = {**VOCAB, **attr}
@@ -251,11 +259,12 @@ def KG_patch(entry_id, attr, space=None):
                         data=json.dumps(payload, indent=4))
         print(f"DEBUG PATCH {url} → {resp.status_code}", file=sys.stderr)
 
-        if resp.status_code == 404:
+        if resp.status_code == 404 and create_if_missing:
             print(f"DEBUG PATCH 404 — instance not found, trying POST",
                   file=sys.stderr)
+            create_payload = {**VOCAB, **create_attr} if create_attr is not None else payload
             resp = rq.post(url=url, headers=headers,
-                           data=json.dumps(payload, indent=4))
+                           data=json.dumps(create_payload, indent=4))
             print(
                 f"DEBUG POST (fallback) {url} → {resp.status_code}", file=sys.stderr)
 
@@ -680,13 +689,43 @@ def ensure_person_has_orcid(person_url, orcid_url):
         print(f"DEBUG ensure_person_has_orcid error: {e}", file=sys.stderr)
 
 
-def resolve_person(first_name, family_name, orcid=None, create_if_missing=True):
+def get_instance(instance_uuid):
     """
+    The KG payload of one instance (IN_PROGRESS stage), or None if the KG
+    answers 404. Raises KGLookupError if the KG could not be asked.
+    """
+    headers = {"accept": "application/json", "Authorization": "Bearer " + personal_token}
+    resp = kg_get_with_retry(f"{KG_API}{instance_uuid}?stage=IN_PROGRESS", headers, not_found_ok=True)
+    if resp.status_code == 404:
+        return None
+    return resp.json().get("data") or {}
+
+
+def person_by_kg_id(kg_id):
+    """The URL of the Person instance a form entry was loaded from (its kgId), when that instance still exists and is a
+    Person; None otherwise (then the person is looked up by name and ORCID as before). Raises KGLookupError if the KG
+    could not be asked."""
+    if not (isinstance(kg_id, str) and kg_id.startswith(KG_PREFIX)):
+        return None
+    payload = get_instance(kg_id.split("/")[-1])
+    types = (payload or {}).get("@type") or []
+    types = types if isinstance(types, list) else [types]
+    return kg_id if any(str(t).endswith("/Person") for t in types) else None
+
+
+def resolve_person(first_name, family_name, orcid=None, create_if_missing=True, kg_id=None):
+    """
+    A person that carries the kgId of its KG instance is that instance (a curator may have corrected the name there);
+    only a person without a (valid) kgId is looked up by name / ORCID and created if it is not found.
+
     Raises KGLookupError if the collab-space existence check could not be
     completed — callers MUST catch this and skip, not treat it as "not
     found", since falling through to create_person() here would create a
     duplicate Person if one already existed but just couldn't be confirmed.
     """
+    by_id = person_by_kg_id(kg_id)
+    if by_id:
+        return by_id
     url = find_person_uuid(first_name, family_name, orcid)
     if url:
         return url
@@ -946,7 +985,8 @@ for author_idx, entry in enumerate(data.get("contribution", {}).get("authors", [
                 entry.get("firstName", ""),
                 entry.get("lastName",  ""),
                 normalize_orcid(entry.get("orcid", "")),
-                create_if_missing=True
+                create_if_missing=True,
+                kg_id=entry.get("kgId"),
             )
         except KGLookupError as e:
             author_name = f"{entry.get('firstName', '')} {entry.get('lastName', '')}".strip(
@@ -973,7 +1013,8 @@ try:
         first_name=custodian_data.get("firstName",  ""),
         family_name=custodian_data.get("familyName", ""),
         orcid=normalize_orcid(custodian_data.get("orcid", "")),
-        create_if_missing=True
+        create_if_missing=True,
+        kg_id=custodian_data.get("kgId"),
     )
 except KGLookupError as e:
     print(
@@ -1160,7 +1201,8 @@ def build_contribution_nodes(data):
                     entry.get("firstName", ""),
                     entry.get("lastName",  ""),
                     normalize_orcid(entry.get("orcid", "")),
-                    create_if_missing=True
+                    create_if_missing=True,
+                    kg_id=entry.get("kgId"),
                 )
             except KGLookupError as e:
                 contributor_name = f"{entry.get('firstName', '')} {entry.get('lastName', '')}".strip(
@@ -1353,56 +1395,217 @@ def find_instance_by_label(lookup_label, type_name):
         from_offset += page_size
 
 
-def check_subject_exists(lookup_label):
-    return find_instance_by_label(lookup_label, "Subject")
+def uuid_of(kg_id):
+    """The uuid at the end of a KG @id (https://kg.ebrains.eu/api/instances/<uuid>), or of a bare uuid."""
+    return str(kg_id).rstrip("/").split("/")[-1]
 
 
-def check_state_exists(lookup_label, state_type):
-    return find_instance_by_label(lookup_label, state_type)
+def as_list(value):
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
 
 
-def post_or_patch_by_label(local_uuid, node, lookup_label, type_name):
+def linked_state_uuids(payload):
+    """The uuids of the states an instance's studiedState links to, in the KG's order."""
+    return [uuid_of(link["@id"]) for link in as_list((payload or {}).get(V + "studiedState"))
+            if isinstance(link, dict) and link.get("@id")]
+
+
+class RefusedEntryError(Exception):
+    """A form entry that is not written because of the instance it names; the message says why and what to do."""
+
+
+# The KG instances this run has chosen to write for a form entry. Two form
+# entries written to one instance would write over each other.
+_claimed_kg_ids = set()
+# The uuids of every kgId in the form (filled once the form is read, see
+# form_kg_ids). An entry without kgId is never written to one of these by its
+# lookup label: that instance belongs to the entry that was loaded from it.
+_reserved_kg_ids = set()
+
+
+def instance_for_entry(kg_id, lookup_label, type_name, linked_from=()):
     """
-    Generic check-then-create-or-update: looks for an existing instance of
-    `type_name` with a matching lookupLabel; patches it if found, creates a
-    new one (with `local_uuid`) if genuinely not found.
+    The existing instance a form entry is written to, as (uuid, payload), or
+    (None, None) when the entry is new.
 
-    Returns (final_uuid, result_dict). final_uuid is None if the existence
-    check could not be confirmed (KGLookupError) — the caller MUST treat
-    that as "skip this item", never fall back to creating one anyway, since
-    that's exactly how duplicates happened during the DNS outage.
+    An entry with a kg_id (the @id it was loaded with from the KG) is that
+    instance. It must still exist and be of `type_name`. A subject, group,
+    sample or collection must be in this dataset's collab space, the only
+    space the form loads them from. A state may live in another space when
+    the instance in `linked_from` (the uuids of the states its subject,
+    group, sample or collection links to now) already links to it.
+    Otherwise RefusedEntryError.
+
+    An entry without kg_id is the instance of `type_name` in the collab
+    space with the same lookupLabel, if there is one, unless that instance
+    is another entry's (its kgId, or found by label for an earlier entry):
+    then RefusedEntryError.
+
+    Raises KGLookupError when the KG could not be asked.
+    """
+    if kg_id:
+        instance_uuid = uuid_of(kg_id)
+        what = f"{type_name} '{lookup_label}' ({KG_PREFIX + instance_uuid})"
+        ask = "It was not written. Please ask your curator."
+        if instance_uuid in _claimed_kg_ids:
+            raise RefusedEntryError(f"{what} is written by another entry of the form already. It was not written.")
+        payload = get_instance(instance_uuid)
+        if payload is None:
+            raise RefusedEntryError(f"{what} is no longer in the Knowledge Graph. {ask}")
+        if T + type_name not in as_list(payload.get("@type")):
+            raise RefusedEntryError(f"{what} is not a {type_name} in the Knowledge Graph. {ask}")
+        space = payload.get(_META_SPACE)
+        if space != EXPECTED_SPACE and instance_uuid not in linked_from:
+            raise RefusedEntryError(
+                f"{what} is in the space {space}, not in the space {EXPECTED_SPACE} of this dataset. {ask}")
+        _claimed_kg_ids.add(instance_uuid)
+        return instance_uuid, payload
+    existing_id = find_instance_by_label(lookup_label, type_name)
+    if not existing_id:
+        return None, None
+    instance_uuid = uuid_of(existing_id)
+    if instance_uuid in _claimed_kg_ids or instance_uuid in _reserved_kg_ids:
+        raise RefusedEntryError(
+            f"{type_name} '{lookup_label}' has the same label as {KG_PREFIX + instance_uuid}, which another entry "
+            f"of the form is written to. It was not written. Please give it another name.")
+    _claimed_kg_ids.add(instance_uuid)
+    return instance_uuid, (get_instance(instance_uuid) or {})
+
+
+def lookup_failed(type_name, lookup_label, error):
+    """The result entry for a form entry that was not written because the KG could not be asked or refused it."""
+    if isinstance(error, RefusedEntryError):
+        print(f"DEBUG not writing {type_name} '{lookup_label}': {error}", file=sys.stderr)
+        return {"error": str(error), "skipped": True}
+    print(
+        f"DEBUG could not confirm whether {type_name} '{lookup_label}' already exists — "
+        f"NOT creating, to avoid a duplicate: {error}", file=sys.stderr)
+    return {
+        "error": f"Could not verify {type_name} '{lookup_label}' due to a KG connectivity "
+                 f"issue — skipped to avoid creating a duplicate. Please retry the submission.",
+        "skipped": True,
+    }
+
+
+def node_for_patch(node):
+    """
+    The node to PATCH onto an instance that already exists: `node` without
+    internalIdentifier. A PATCH replaces every property it is sent, and the
+    internalIdentifier of an existing instance may have been set by a curator
+    or another tool to something other than the lookup label the wizard
+    builds. A new instance still gets internalIdentifier from the wizard,
+    also when the PATCH finds the instance gone and creates it (pass the
+    full node to KG_patch as create_attr).
+    """
+    return {k: v for k, v in node.items() if k != "internalIdentifier"}
+
+
+def write_entry(target, local_uuid, node, identified_by_kg_id):
+    """
+    Writes `node` to the instance `target` = (uuid, payload) from
+    instance_for_entry: a PATCH in the space the instance is in (keeping its
+    internalIdentifier, see node_for_patch), or, when target names no
+    instance, a POST that creates it as `local_uuid`. An instance identified
+    by the @id of the form entry is never created again by the PATCH (a 404
+    is reported). Returns (final_uuid, result).
+    """
+    instance_uuid, payload = target
+    if instance_uuid:
+        space = (payload or {}).get(_META_SPACE) or EXPECTED_SPACE
+        result = KG_patch(instance_uuid, node_for_patch(node), space=space, create_attr=node,
+                          create_if_missing=not identified_by_kg_id)
+        print(f"DEBUG updated existing {node['@type'][0].split('/')[-1]} {instance_uuid}", file=sys.stderr)
+        return instance_uuid, result
+    return local_uuid, KG_post(local_uuid, node)
+
+
+def post_or_patch(kg_id, local_uuid, node, lookup_label, type_name, linked_from=()):
+    """
+    Writes one form entry to the instance instance_for_entry finds for it,
+    or creates it (with `local_uuid`) when there is none.
+
+    Returns (final_uuid, result_dict). final_uuid is None if the entry was
+    not written: the existence check could not be confirmed (KGLookupError)
+    or the instance it names cannot be written by it (RefusedEntryError). The caller MUST treat that as
+    "skip this item", never fall back to creating one anyway, since that's
+    exactly how duplicates happened during the DNS outage.
     """
     try:
-        existing_id = find_instance_by_label(lookup_label, type_name)
-    except KGLookupError as e:
-        print(
-            f"DEBUG could not confirm whether {type_name} '{lookup_label}' already exists — "
-            f"NOT creating, to avoid a duplicate: {e}", file=sys.stderr)
-        return None, {
-            "error": f"Could not verify {type_name} '{lookup_label}' due to a KG connectivity "
-                     f"issue — skipped to avoid creating a duplicate. Please retry the submission.",
-            "skipped": True,
-        }
-    if existing_id:
-        existing_uuid = existing_id.split("/")[-1]
-        result = KG_patch(existing_uuid, node)
-        print(
-            f"DEBUG updated existing {type_name} '{lookup_label}'", file=sys.stderr)
-        return existing_uuid, result
-    result = KG_post(local_uuid, node)
-    return local_uuid, result
+        target = instance_for_entry(kg_id, lookup_label, type_name, linked_from)
+    except (KGLookupError, RefusedEntryError) as e:
+        return None, lookup_failed(type_name, lookup_label, e)
+    return write_entry(target, local_uuid, node, bool(kg_id))
 
 
-def post_or_patch_subject(subject_uuid, subject_node, subject_id_str):
-    return post_or_patch_by_label(subject_uuid, subject_node, subject_id_str, "Subject")
+def state_labels(owner_label, state_entries, loaded_states):
+    """
+    The lookupLabel of each state of a subject or tissue sample, in form
+    order. A state loaded from the KG keeps the label it was loaded with, so
+    reordering or removing time points never moves a label to another
+    instance. A new state gets "<owner>_state<n>": n is its position counted
+    from 1, raised until no state of the same owner has that label, the
+    states loaded with the owner and since removed from the form included.
+    """
+    taken = {safe_trim(s.get("lookupLabel")) for s in (loaded_states or []) if nonempty(s.get("lookupLabel"))}
+    taken |= {safe_trim(st.get("lookupLabel")) for st in state_entries
+              if st.get("kgId") and nonempty(st.get("lookupLabel"))}
+    labels = []
+    for idx, st in enumerate(state_entries):
+        if st.get("kgId") and nonempty(st.get("lookupLabel")):
+            labels.append(safe_trim(st["lookupLabel"]))
+            continue
+        n = idx + 1
+        while f"{owner_label}_state{n}" in taken:
+            n += 1
+        label = f"{owner_label}_state{n}"
+        taken.add(label)
+        labels.append(label)
+    return labels
 
 
-def post_or_patch_state(state_uuid, state_node, lookup_label, state_type):
-    return post_or_patch_by_label(state_uuid, state_node, lookup_label, state_type)
+def studied_state_links(payload, written_uuids, loaded_states, form_state_kg_ids):
+    """
+    The studiedState of a subject, group, sample or collection, and the
+    states this submission unlinks from it.
+
+    payload: what the KG holds for the instance now (None for a new one).
+    written_uuids: the states the form wrote, in form order.
+    loaded_states: the states loaded with the entry ([{kgId, lookupLabel}]).
+    form_state_kg_ids: the @ids of the loaded states the form still has.
+
+    The states the form wrote come first. A state the instance links to now
+    stays linked unless it was loaded and the form no longer has it (the
+    person removed that time point): that one is unlinked, not deleted. A
+    state the form did not load stays linked.
+    """
+    removed = {uuid_of(s["kgId"]) for s in (loaded_states or []) if s.get("kgId")}
+    removed -= {uuid_of(k) for k in form_state_kg_ids if k}
+    links = list(dict.fromkeys(written_uuids))
+    unlinked = []
+    for u in linked_state_uuids(payload):
+        if u in links:
+            continue
+        if u in removed:
+            unlinked.append(u)
+        else:
+            links.append(u)
+    return [{"@id": KG_PREFIX + u} for u in links], unlinked
 
 
-def post_or_patch_tissue_sample(sample_uuid, sample_node, sample_id_str):
-    return post_or_patch_by_label(sample_uuid, sample_node, sample_id_str, "TissueSample")
+# What this submission unlinked, for the person: states removed from a subject,
+# group, sample or collection, and specimens no longer studied by the dataset
+# version. Nothing is deleted from the KG.
+unlinked_report = []
+
+
+def report_unlinked(state_uuids, loaded_states, state_type, owner_type, owner_label):
+    label_of = {uuid_of(s["kgId"]): s.get("lookupLabel") for s in (loaded_states or []) if s.get("kgId")}
+    for u in state_uuids:
+        unlinked_report.append({"type": state_type, "id": KG_PREFIX + u, "label": label_of.get(u) or "",
+                                "unlinkedFrom": f"{owner_type} '{owner_label}'"})
+        print(f"DEBUG unlinked {state_type} {u} from {owner_type} '{owner_label}'", file=sys.stderr)
 
 
 def build_subject_instance(subject, group_uuid=None):
@@ -1437,10 +1640,11 @@ def build_subject_instance(subject, group_uuid=None):
     # state in order, same reasoning as the group/collection uuid-before-
     # children fix from earlier.
     state_entries = subject.get("states") or [{}]
+    labels = state_labels(subject_id_str, state_entries, subject.get("loadedStates"))
     built_states = []
     for idx, st in enumerate(state_entries):
         state_uuid = str(uuid4())
-        label = f"{subject_id_str}_state{idx + 1}"
+        label = labels[idx]
         state_node = {
             "@type":              [f"{T}SubjectState"],
             "lookupLabel":        label,
@@ -1495,12 +1699,12 @@ def build_subject_instance(subject, group_uuid=None):
                 "value": normalize_numeric_value(st["relativeTimeValue"])
             }
 
-        built_states.append((state_uuid, state_node, label, rel_time))
+        built_states.append((state_uuid, state_node, label, rel_time, nonempty(st.get("kgId"))))
 
     return (subject_uuid, subject_node), built_states
 
 
-def resolve_subject_states(built_states, results):
+def resolve_subject_states(built_states, results, linked_from=()):
     """
     Sequentially resolve (create-or-reuse) each of a subject's states in
     order, chaining descendedFrom from state N to state N-1's REAL final
@@ -1512,13 +1716,13 @@ def resolve_subject_states(built_states, results):
     """
     final_state_uuids = []
     prev_state_uuid = None
-    for state_uuid, state_node, label, rel_time in built_states:
+    for state_uuid, state_node, label, rel_time, kg_id in built_states:
         if prev_state_uuid is not None:
             state_node["descendedFrom"] = {"@id": KG_PREFIX + prev_state_uuid}
             if rel_time:
                 state_node["relativeTimeIndication"] = rel_time
-        final_st_uuid, state_result = post_or_patch_state(
-            state_uuid, state_node, label, "SubjectState")
+        final_st_uuid, state_result = post_or_patch(
+            kg_id, state_uuid, state_node, label, "SubjectState", linked_from)
         results.append({"subjectState": state_result})
         if final_st_uuid is None:
             return None
@@ -1527,7 +1731,8 @@ def resolve_subject_states(built_states, results):
     return final_state_uuids
 
 
-def resolve_tissue_states(built_states, results, state_type, result_key, first_state_descended_from=None):
+def resolve_tissue_states(built_states, results, state_type, result_key, first_state_descended_from=None,
+                          linked_from=()):
     """
     Same sequential resolve-and-chain pattern as resolve_subject_states, but
     for TissueSampleState/TissueSampleCollectionState, with one difference:
@@ -1544,7 +1749,7 @@ def resolve_tissue_states(built_states, results, state_type, result_key, first_s
     """
     final_state_uuids = []
     prev_state_uuid = None
-    for idx, (state_uuid, state_node, label, rel_time) in enumerate(built_states):
+    for idx, (state_uuid, state_node, label, rel_time, kg_id) in enumerate(built_states):
         if idx == 0:
             if first_state_descended_from:
                 state_node["descendedFrom"] = {
@@ -1553,8 +1758,8 @@ def resolve_tissue_states(built_states, results, state_type, result_key, first_s
             state_node["descendedFrom"] = {"@id": KG_PREFIX + prev_state_uuid}
             if rel_time:
                 state_node["relativeTimeIndication"] = rel_time
-        final_st_uuid, state_result = post_or_patch_state(
-            state_uuid, state_node, label, state_type)
+        final_st_uuid, state_result = post_or_patch(
+            kg_id, state_uuid, state_node, label, state_type, linked_from)
         results.append({result_key: state_result})
         if final_st_uuid is None:
             return None
@@ -1575,6 +1780,64 @@ sample_id_to_kg_uuid = {}
 # pattern — not just always the first/baseline state, since a tissue sample
 # can now be extracted at any of a subject's recorded time points.
 subject_id_to_states = {}
+
+
+def form_kg_ids(metadata):
+    """The uuids of every kgId in the form's subjectMetadata: entries, their states and members."""
+    found = set()
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            if nonempty(node.get("kgId")):
+                found.add(uuid_of(node["kgId"]))
+            for key in ("states", "subjects", "samples", "groupState", "collectionState"):
+                walk(node.get(key))
+    for key in ("subjects", "subjectGroups", "tissueSamples", "tissueCollections"):
+        walk(metadata.get(key))
+    return found
+
+
+_reserved_kg_ids |= form_kg_ids(subject_metadata)
+
+# Specimens of the form that were not written although the KG instance they
+# stand for is known (their kgId, or the instance found by their label). The
+# dataset version keeps its link to them (see section 6).
+refused_specimens = []
+# True when a specimen was not written and its instance is not known: then
+# section 6 unlinks nothing from the dataset version.
+specimen_unknown_failure = False
+
+
+def refuse_specimen(instance_uuid):
+    global specimen_unknown_failure
+    if instance_uuid:
+        refused_specimens.append(instance_uuid)
+    else:
+        specimen_unknown_failure = True
+
+
+def refuse_members(entries):
+    """A group or collection that is not written: its members are not written either."""
+    for entry in entries or []:
+        refuse_specimen(uuid_of(entry["kgId"]) if nonempty(entry.get("kgId")) else None)
+
+
+# The KG instance of each entry written, so the form can take it over as the
+# entry's kgId (see applyWrittenIdentities in src/components/kgIdentity.js):
+# {"entry": local id, "kind", "kgId", "states": [{"entry": local state id or
+# None, "kgId", "lookupLabel"}]}
+written_entries = []
+
+
+def record_written(kind, entry, instance_uuid, states):
+    written_entries.append({
+        "entry": entry.get("id"), "kind": kind, "kgId": KG_PREFIX + instance_uuid,
+        "states": [{"entry": local_id, "kgId": KG_PREFIX + su, "lookupLabel": label}
+                   for local_id, su, label in states],
+    })
 
 
 def resolve_descended_state_uuid(subject_id, requested_state_id=None):
@@ -1627,10 +1890,63 @@ def resolve_raw_subject_state(subject, state_id=None):
     return states[0]
 
 
+def write_subject(subject, group_uuid=None):
+    """
+    Writes one subject and its states (time points) and registers it for
+    the dataset version and for the tissue samples that link to it. The
+    subject's own instance is found first, so its current studiedState is
+    known before the states are written. Returns the subject's final uuid,
+    or None when it was skipped (the reason is in `results`).
+    """
+    (subj_uuid, subj_node), built_states = build_subject_instance(subject, group_uuid=group_uuid)
+    subject_id_str = subj_node["lookupLabel"]
+    kg_id = nonempty(subject.get("kgId"))
+    try:
+        target = instance_for_entry(kg_id, subject_id_str, "Subject")
+    except (KGLookupError, RefusedEntryError) as e:
+        results.append({"subject": lookup_failed("Subject", subject_id_str, e)})
+        refuse_specimen(uuid_of(kg_id) if kg_id else None)
+        return None
+    payload = target[1]
+
+    final_state_uuids = resolve_subject_states(built_states, results, linked_state_uuids(payload))
+    if not final_state_uuids:
+        # couldn't confirm one of the states in the chain — already
+        # reported; skip this subject rather than risk creating it
+        # with a missing/broken state link
+        if target[0]:
+            refuse_specimen(target[0])
+        return None
+
+    state_entries_raw = subject.get("states") or [{}]
+    links, unlinked = studied_state_links(
+        payload, final_state_uuids, subject.get("loadedStates"), [st.get("kgId") for st in state_entries_raw])
+    subj_node["studiedState"] = links
+
+    final_uuid, subj_result = write_entry(target, subj_uuid, subj_node, bool(kg_id))
+    results.append({"subject": subj_result})
+    if "error" not in subj_result:
+        report_unlinked(unlinked, subject.get("loadedStates"), "SubjectState", "subject", subject_id_str)
+        record_written("subject", subject, final_uuid, [
+            (state_entries_raw[idx].get("id"), su, built_states[idx][2]) for idx, su in enumerate(final_state_uuids)])
+
+    specimen_list.append({"@id": KG_PREFIX + final_uuid})
+    sample_id_to_kg_uuid[subject.get("id")] = KG_PREFIX + final_uuid
+    # register every state (time point) this subject has, so tissue
+    # samples/collections can later pick a SPECIFIC one, not just
+    # the baseline/first state
+    subject_id_to_states[subject.get("id")] = [
+        (state_entries_raw[idx].get("id"), KG_PREFIX + su)
+        for idx, su in enumerate(final_state_uuids)
+    ]
+    return final_uuid
+
+
 if subject_metadata.get("subjectGroups"):
     for group in subject_metadata["subjectGroups"]:
         subjects = group.get("subjects", [])
         group_label = safe_trim(group.get("name", str(uuid4())))
+        group_kg_id = nonempty(group.get("kgId"))
 
         # ── determine the group's REAL final UUID first ────────────────────
         # This must happen BEFORE building any subjects below, because each
@@ -1643,58 +1959,20 @@ if subject_metadata.get("subjectGroups"):
         # pointing at a placeholder that was never actually written to the
         # KG (shows as "Not found" in the KG editor).
         try:
-            existing_group_id = find_instance_by_label(
-                group_label, "SubjectGroup")
-        except KGLookupError as e:
-            print(f"DEBUG could not confirm whether SubjectGroup '{group_label}' already exists — "
-                  f"skipping this group entirely to avoid a duplicate or a broken isPartOf link: {e}",
-                  file=sys.stderr)
-            results.append({"subjectGroup": {
-                "error": f"Could not verify SubjectGroup '{group_label}' due to a KG connectivity "
-                         f"issue — skipped. Please retry the submission.",
-                "skipped": True,
-            }})
+            group_target = instance_for_entry(group_kg_id, group_label, "SubjectGroup")
+        except (KGLookupError, RefusedEntryError) as e:
+            print(f"DEBUG skipping SubjectGroup '{group_label}' entirely to avoid a duplicate or a "
+                  f"broken isPartOf link: {e}", file=sys.stderr)
+            results.append({"subjectGroup": lookup_failed("SubjectGroup", group_label, e)})
+            refuse_specimen(uuid_of(group_kg_id) if group_kg_id else None)
+            refuse_members(subjects)
             continue
 
-        group_uuid = existing_group_id.split(
-            "/")[-1] if existing_group_id else str(uuid4())
-        group_is_new = existing_group_id is None
+        group_uuid = group_target[0] or str(uuid4())
+        group_payload = group_target[1]
 
         for subject in subjects:
-            (subj_uuid, subj_node), built_states = build_subject_instance(
-                subject, group_uuid=group_uuid
-            )
-            subject_id_str = safe_trim(subject.get("subjectID", subj_uuid))
-
-            final_state_uuids = resolve_subject_states(built_states, results)
-            if not final_state_uuids:
-                # couldn't confirm one of the states in the chain — already
-                # reported; skip this subject rather than risk creating it
-                # with a missing/broken state link
-                continue
-
-            # ── update subject node to reference ALL its confirmed states ─────
-            subj_node["studiedState"] = [
-                {"@id": KG_PREFIX + su} for su in final_state_uuids]
-
-            final_uuid, subj_result = post_or_patch_subject(
-                subj_uuid, subj_node, subject_id_str)
-            results.append({"subject": subj_result})
-
-            if final_uuid is None:
-                # couldn't confirm whether the subject exists — already reported
-                continue
-
-            specimen_list.append({"@id": KG_PREFIX + final_uuid})
-            sample_id_to_kg_uuid[subject.get("id")] = KG_PREFIX + final_uuid
-            # register every state (time point) this subject has, so tissue
-            # samples/collections can later pick a SPECIFIC one, not just
-            # the baseline/first state
-            state_entries_raw = subject.get("states") or [{}]
-            subject_id_to_states[subject.get("id")] = [
-                (state_entries_raw[idx].get("id"), KG_PREFIX + su)
-                for idx, su in enumerate(final_state_uuids)
-            ]
+            write_subject(subject, group_uuid=group_uuid)
 
         all_bio_sex = list({s["bioSex"] for s in subjects if s.get("bioSex")})
 
@@ -1704,9 +1982,11 @@ if subject_metadata.get("subjectGroups"):
         # different type — see the earlier fix that stopped incorrectly
         # reusing member subjects' states here). Built from group.groupState
         # data collected in the wizard UI; only created when there's
-        # actually something to put in it.
-        group_studied_state = None
+        # actually something to put in it. A group state loaded from the KG
+        # is always written back, with the label it was loaded with.
         group_state_data = group.get("groupState") or {}
+        gs_kg_id = nonempty(group_state_data.get("kgId"))
+        written_group_states = []
         has_group_state_data = bool(
             group_state_data.get("ageCategory") or
             group_state_data.get("attribute") or
@@ -1715,8 +1995,8 @@ if subject_metadata.get("subjectGroups"):
             nonempty(group_state_data.get("ageMin", "")) or
             nonempty(group_state_data.get("ageMax", ""))
         )
-        if has_group_state_data:
-            gs_label = group_label + "_state"
+        if has_group_state_data or gs_kg_id:
+            gs_label = (gs_kg_id and nonempty(group_state_data.get("lookupLabel"))) or group_label + "_state"
             gs_node = {
                 "@type":              [f"{T}SubjectGroupState"],
                 "lookupLabel":        gs_label,
@@ -1760,11 +2040,11 @@ if subject_metadata.get("subjectGroups"):
                         "@id": group_state_data.get("ageMaxUnit") or default_unit}
                 gs_node["age"] = age_range
 
-            final_gs_uuid, gs_result = post_or_patch_state(
-                str(uuid4()), gs_node, gs_label, "SubjectGroupState")
+            final_gs_uuid, gs_result = post_or_patch(
+                gs_kg_id, str(uuid4()), gs_node, gs_label, "SubjectGroupState", linked_state_uuids(group_payload))
             results.append({"subjectGroupState": gs_result})
             if final_gs_uuid is not None:
-                group_studied_state = [{"@id": KG_PREFIX + final_gs_uuid}]
+                written_group_states.append(final_gs_uuid)
             # if final_gs_uuid is None, the failure is already reported in
             # gs_result — the group itself still gets created, just without
             # this link, rather than blocking the whole group
@@ -1776,8 +2056,10 @@ if subject_metadata.get("subjectGroups"):
             "quantity":           len(subjects),
             "numberOfSubjects":   len(subjects),
         }
-        if group_studied_state:
-            group_node["studiedState"] = group_studied_state
+        group_links, group_unlinked = studied_state_links(
+            group_payload, written_group_states, group.get("loadedStates"), [gs_kg_id])
+        if group_links:
+            group_node["studiedState"] = group_links
         apply_strain_species_group(group_node, subjects)
         if all_bio_sex:
             group_node["biologicalSex"] = [{"@id": s} for s in all_bio_sex]
@@ -1788,11 +2070,12 @@ if subject_metadata.get("subjectGroups"):
         # group_uuid was already confirmed above (new or existing) — post or
         # patch using that SAME uuid, so it matches what the subjects above
         # already linked to via isPartOf.
-        if group_is_new:
-            group_result = KG_post(group_uuid, group_node)
-        else:
-            group_result = KG_patch(group_uuid, group_node)
+        _, group_result = write_entry(group_target, group_uuid, group_node, bool(group_kg_id))
         results.append({"subjectGroup": group_result})
+        if "error" not in group_result:
+            report_unlinked(group_unlinked, group.get("loadedStates"), "SubjectGroupState", "subject group", group_label)
+            record_written("group", group, group_uuid,
+                           [(None, written_group_states[0], gs_label)] if written_group_states else [])
 
         specimen_list.append({"@id": KG_PREFIX + group_uuid})
         print(
@@ -1800,31 +2083,7 @@ if subject_metadata.get("subjectGroups"):
 
 if subject_metadata.get("subjects"):
     for subject in subject_metadata["subjects"]:
-        (subj_uuid, subj_node), built_states = build_subject_instance(subject)
-        subject_id_str = safe_trim(subject.get("subjectID", subj_uuid))
-
-        final_state_uuids = resolve_subject_states(built_states, results)
-        if not final_state_uuids:
-            continue  # couldn't confirm one of the states — already reported
-
-        # ── update subject node to reference ALL its confirmed states ─────────
-        subj_node["studiedState"] = [
-            {"@id": KG_PREFIX + su} for su in final_state_uuids]
-
-        final_uuid, subj_result = post_or_patch_subject(
-            subj_uuid, subj_node, subject_id_str)
-        results.append({"subject": subj_result})
-
-        if final_uuid is None:
-            continue  # couldn't confirm — already reported in subj_result
-
-        specimen_list.append({"@id": KG_PREFIX + final_uuid})
-        sample_id_to_kg_uuid[subject.get("id")] = KG_PREFIX + final_uuid
-        state_entries_raw = subject.get("states") or [{}]
-        subject_id_to_states[subject.get("id")] = [
-            (state_entries_raw[idx].get("id"), KG_PREFIX + su)
-            for idx, su in enumerate(final_state_uuids)
-        ]
+        write_subject(subject)
 
 # ── 5. tissue samples ─────────────────────────────────────────────────────────
 
@@ -1863,10 +2122,11 @@ def build_tissue_sample_instance(sample, collection_uuid=None):
     # via resolve_tissue_states, on state[0] only, and only for samples NOT
     # in a collection — see the note there).
     state_entries = sample.get("states") or [{}]
+    labels = state_labels(sample_id_str, state_entries, sample.get("loadedStates"))
     built_states = []
     for idx, st in enumerate(state_entries):
         state_uuid = str(uuid4())
-        label = f"{sample_id_str}_state{idx + 1}"
+        label = labels[idx]
         state_node = {
             "@type":              [f"{T}TissueSampleState"],
             "lookupLabel":        label,
@@ -1904,17 +2164,55 @@ def build_tissue_sample_instance(sample, collection_uuid=None):
                 "value": normalize_numeric_value(st["relativeTimeValue"])
             }
 
-        built_states.append((state_uuid, state_node, label, rel_time))
+        built_states.append((state_uuid, state_node, label, rel_time, nonempty(st.get("kgId"))))
 
     return (sample_uuid, sample_node), built_states
+
+
+def write_tissue_sample(sample, collection_uuid=None, first_descended_from=None):
+    """
+    Writes one tissue sample and its states, the same way write_subject
+    writes a subject. Returns the sample's final uuid, or None when it was
+    skipped (the reason is in `results`).
+    """
+    (s_uuid, s_node), built_states = build_tissue_sample_instance(sample, collection_uuid=collection_uuid)
+    sample_id_str = s_node["lookupLabel"]
+    kg_id = nonempty(sample.get("kgId"))
+    try:
+        target = instance_for_entry(kg_id, sample_id_str, "TissueSample")
+    except (KGLookupError, RefusedEntryError) as e:
+        results.append({"tissueSample": lookup_failed("TissueSample", sample_id_str, e)})
+        refuse_specimen(uuid_of(kg_id) if kg_id else None)
+        return None
+    payload = target[1]
+
+    final_state_uuids = resolve_tissue_states(
+        built_states, results, "TissueSampleState", "tissueSampleState", first_descended_from,
+        linked_state_uuids(payload))
+    if not final_state_uuids:
+        if target[0]:
+            refuse_specimen(target[0])
+        return None  # couldn't confirm one of the states in the chain — already reported
+
+    state_entries_raw = sample.get("states") or [{}]
+    links, unlinked = studied_state_links(
+        payload, final_state_uuids, sample.get("loadedStates"), [st.get("kgId") for st in state_entries_raw])
+    s_node["studiedState"] = links
+
+    final_s_uuid, s_result = write_entry(target, s_uuid, s_node, bool(kg_id))
+    results.append({"tissueSample": s_result})
+    if "error" not in s_result:
+        report_unlinked(unlinked, sample.get("loadedStates"), "TissueSampleState", "tissue sample", sample_id_str)
+        record_written("tissueSample", sample, final_s_uuid, [
+            (state_entries_raw[idx].get("id"), su, built_states[idx][2]) for idx, su in enumerate(final_state_uuids)])
+
+    specimen_list.append({"@id": KG_PREFIX + final_s_uuid})
+    return final_s_uuid
 
 # ── flat tissue samples ───────────────────────────────────────────────────────
 
 
 for sample in subject_metadata.get("tissueSamples", []):
-    (s_uuid, s_node), built_states = build_tissue_sample_instance(sample)
-    sample_id_str = safe_trim(sample.get("sampleID", s_uuid))
-
     # flat (standalone) samples connect to their subject's state directly —
     # descendedFrom on state[0] only; state[1+] chain among themselves
     linked_subj_id = sample.get("linkedSubjectId")
@@ -1923,50 +2221,30 @@ for sample in subject_metadata.get("tissueSamples", []):
         resolve_descended_state_uuid(linked_subj_id, linked_state_id)
         if linked_subj_id else None
     )
-
-    final_state_uuids = resolve_tissue_states(
-        built_states, results, "TissueSampleState", "tissueSampleState", first_descended_from)
-    if not final_state_uuids:
-        continue  # couldn't confirm one of the states in the chain — already reported
-
-    s_node["studiedState"] = [{"@id": KG_PREFIX + su}
-                              for su in final_state_uuids]
-
-    final_s_uuid, s_result = post_or_patch_tissue_sample(
-        s_uuid, s_node, sample_id_str)
-    results.append({"tissueSample": s_result})
-
-    if final_s_uuid is None:
-        continue  # couldn't confirm — already reported in s_result
-
-    specimen_list.append({"@id": KG_PREFIX + final_s_uuid})
+    write_tissue_sample(sample, first_descended_from=first_descended_from)
 
 # ── tissue sample collections ─────────────────────────────────────────────────
 
 for collection in subject_metadata.get("tissueCollections", []):
     coll_id_str = safe_trim(collection.get("collectionID", str(uuid4())))
+    coll_kg_id = nonempty(collection.get("kgId"))
 
     # ── determine the collection's REAL final UUID first ───────────────────
     # Same fix as SubjectGroup above: this must happen before building any
     # tissue samples below, since each sample's isPartOf link needs to point
     # at whatever UUID the collection actually ends up with.
     try:
-        existing_coll_id = find_instance_by_label(
-            coll_id_str, "TissueSampleCollection")
-    except KGLookupError as e:
-        print(f"DEBUG could not confirm whether TissueSampleCollection '{coll_id_str}' already "
-              f"exists — skipping this collection entirely to avoid a duplicate or a broken "
-              f"isPartOf link: {e}", file=sys.stderr)
-        results.append({"tissueSampleCollection": {
-            "error": f"Could not verify TissueSampleCollection '{coll_id_str}' due to a KG "
-                     f"connectivity issue — skipped. Please retry the submission.",
-            "skipped": True,
-        }})
+        coll_target = instance_for_entry(coll_kg_id, coll_id_str, "TissueSampleCollection")
+    except (KGLookupError, RefusedEntryError) as e:
+        print(f"DEBUG skipping TissueSampleCollection '{coll_id_str}' entirely to avoid a duplicate "
+              f"or a broken isPartOf link: {e}", file=sys.stderr)
+        results.append({"tissueSampleCollection": lookup_failed("TissueSampleCollection", coll_id_str, e)})
+        refuse_specimen(uuid_of(coll_kg_id) if coll_kg_id else None)
+        refuse_members(collection.get("samples"))
         continue
 
-    collection_uuid = existing_coll_id.split(
-        "/")[-1] if existing_coll_id else str(uuid4())
-    collection_is_new = existing_coll_id is None
+    collection_uuid = coll_target[0] or str(uuid4())
+    coll_payload = coll_target[1]
     collection_types = []
     collection_lats = []
     collection_origins = []
@@ -1990,31 +2268,12 @@ for collection in subject_metadata.get("tissueCollections", []):
         coll_subject_raw, coll_linked_state_id)
 
     for sample in collection.get("samples", []):
-        (s_uuid, s_node), built_states = build_tissue_sample_instance(
-            sample, collection_uuid=collection_uuid,
-        )
-        sample_id_str = safe_trim(sample.get("sampleID", s_uuid))
-
         # collection samples: NO subject-linked descendedFrom on state[0] —
         # connection to the subject is via isPartOf -> the collection only
         # (see build_tissue_sample_instance's docstring for why). Their own
         # state[1+] still chain to each other normally.
-        final_state_uuids = resolve_tissue_states(
-            built_states, results, "TissueSampleState", "tissueSampleState", first_state_descended_from=None)
-        if not final_state_uuids:
-            continue  # couldn't confirm one of the states in the chain — already reported
-
-        s_node["studiedState"] = [{"@id": KG_PREFIX + su}
-                                  for su in final_state_uuids]
-
-        final_s_uuid, s_result = post_or_patch_tissue_sample(
-            s_uuid, s_node, sample_id_str)
-        results.append({"tissueSample": s_result})
-
-        if final_s_uuid is None:
-            continue  # couldn't confirm — already reported in s_result
-
-        specimen_list.append({"@id": KG_PREFIX + final_s_uuid})
+        if write_tissue_sample(sample, collection_uuid=collection_uuid) is None:
+            continue
 
         if nonempty(sample.get("type",          "")):
             collection_types.append(sample["type"])
@@ -2023,16 +2282,6 @@ for collection in subject_metadata.get("tissueCollections", []):
         if nonempty(sample.get("origin",        "")):
             collection_origins.append(sample["origin"])
 
-    # ── collection-level states (its own processing timeline, plus optional
-    # "extracted from subject" provenance on state[0]) ──────────────────────
-    # Builds genuine TissueSampleCollectionState objects (a different type
-    # from the individual samples' TissueSampleState) — potentially several
-    # now, chained the same way subject/sample states are: state[0] carries
-    # descendedFrom to the linked subject's state (if any), state[1+] chain
-    # to the collection's own previous state instead. Only built when
-    # there's actually something to put in it — either a subject link or
-    # real state data entered — so an untouched collection doesn't get an
-    # empty state record.
     # ── collection-level state (TissueSampleCollectionState) ────────────────
     # A single aggregate state (like SubjectGroupState) — NOT a chain of
     # independently-edited time points anymore. Built from
@@ -2043,7 +2292,8 @@ for collection in subject_metadata.get("tissueCollections", []):
     # unlike SubjectGroupState, which has no equivalent provenance concept
     # (a subject group is just a logical grouping, not physically derived
     # from anything, whereas a collection's samples genuinely were
-    # extracted from a subject).
+    # extracted from a subject). A collection state loaded from the KG is
+    # always written back, with the label it was loaded with.
     inherited_pathology = []
     if coll_subject_state_raw:
         inherited_pathology = [
@@ -2052,15 +2302,16 @@ for collection in subject_metadata.get("tissueCollections", []):
         ]
 
     coll_state_data = collection.get("collectionState") or {}
+    cs_kg_id = nonempty(coll_state_data.get("kgId"))
     has_coll_state_data = bool(
         coll_state_data.get("attribute") or
         nonempty(coll_state_data.get("ageMin", "")) or
         nonempty(coll_state_data.get("ageMax", ""))
     )
 
-    collection_studied_state = None
-    if coll_descended_from or has_coll_state_data or inherited_pathology:
-        cs_label = coll_id_str + "_state"
+    written_collection_states = []
+    if coll_descended_from or has_coll_state_data or inherited_pathology or cs_kg_id:
+        cs_label = (cs_kg_id and nonempty(coll_state_data.get("lookupLabel"))) or coll_id_str + "_state"
         cs_node = {
             "@type":              [f"{T}TissueSampleCollectionState"],
             "lookupLabel":        cs_label,
@@ -2087,12 +2338,12 @@ for collection in subject_metadata.get("tissueCollections", []):
                     "@id": coll_state_data.get("ageMaxUnit") or default_unit}
             cs_node["age"] = age_range
 
-        final_cs_uuid, cs_result = post_or_patch_state(
-            str(uuid4()), cs_node, cs_label, "TissueSampleCollectionState")
+        final_cs_uuid, cs_result = post_or_patch(
+            cs_kg_id, str(uuid4()), cs_node, cs_label, "TissueSampleCollectionState",
+            linked_state_uuids(coll_payload))
         results.append({"tissueSampleCollectionState": cs_result})
         if final_cs_uuid is not None:
-            collection_studied_state = [
-                {"@id": KG_PREFIX + final_cs_uuid}]
+            written_collection_states.append(final_cs_uuid)
         # if final_cs_uuid is None, the failure is already reported in
         # cs_result — the collection itself still gets created, just
         # without this link, rather than blocking the whole collection
@@ -2104,8 +2355,10 @@ for collection in subject_metadata.get("tissueCollections", []):
         "quantity":               len(collection.get("samples", [])),
         "numberOfTissueSamples":  len(collection.get("samples", [])),
     }
-    if collection_studied_state:
-        collection_node["studiedState"] = collection_studied_state
+    coll_links, coll_unlinked = studied_state_links(
+        coll_payload, written_collection_states, collection.get("loadedStates"), [cs_kg_id])
+    if coll_links:
+        collection_node["studiedState"] = coll_links
     # Species/Strain/Sex now come from the linked subject directly — no
     # longer aggregated from samples, since samples don't carry this data
     # anymore (moved to the collection level, inherited from the subject).
@@ -2132,23 +2385,183 @@ for collection in subject_metadata.get("tissueCollections", []):
     # collection_uuid was already confirmed above (new or existing) — post
     # or patch using that SAME uuid, so it matches what the tissue samples
     # above already linked to via isPartOf.
-    if collection_is_new:
-        coll_result = KG_post(collection_uuid, collection_node)
-    else:
-        coll_result = KG_patch(collection_uuid, collection_node)
+    _, coll_result = write_entry(coll_target, collection_uuid, collection_node, bool(coll_kg_id))
     results.append({"tissueSampleCollection": coll_result})
+    if "error" not in coll_result:
+        report_unlinked(coll_unlinked, collection.get("loadedStates"), "TissueSampleCollectionState",
+                        "tissue sample collection", coll_id_str)
+        record_written("collection", collection, collection_uuid,
+                       [(None, written_collection_states[0], cs_label)] if written_collection_states else [])
 
     specimen_list.append({"@id": KG_PREFIX + collection_uuid})
     print(
         f"DEBUG posted TissueSampleCollection '{coll_id_str}' with {len(collection.get('samples', []))} samples", file=sys.stderr)
 
 # ── 6. attach all specimen to DatasetVersion ──────────────────────────────────
+# studiedSpecimen becomes the specimens the form wrote, plus the specimens it
+# links to now that the form has but could not write (refused_specimens): a
+# specimen that was not written keeps its link. When a specimen was not
+# written and its instance is not known, every current link is kept. The
+# specimens no longer linked are listed in unlinked_report. A form without
+# specimens leaves studiedSpecimen as it is.
+
+
+def specimens_unlinked_from_dsv(before_uuids, after_uuids):
+    report = []
+    for u in before_uuids:
+        if u in after_uuids:
+            continue
+        try:
+            inst = get_instance(u) or {}
+        except KGLookupError:
+            inst = {}
+        types = [t.split("/")[-1] for t in as_list(inst.get("@type"))]
+        report.append({"type": types[0] if types else "", "id": KG_PREFIX + u,
+                       "label": inst.get(V + "lookupLabel") or "", "unlinkedFrom": "dataset version"})
+    return report
+
+
+def studied_specimen_links(before_uuids, written_uuids):
+    """The studiedSpecimen to write, and the current links kept for specimens that were not written."""
+    links = list(dict.fromkeys(written_uuids))
+    kept = [u for u in before_uuids if u not in links and (specimen_unknown_failure or u in refused_specimens)]
+    return links + kept, kept
+
 
 if specimen_list:
-    attach_result = KG_patch(dsv_id, {"studiedSpecimen": specimen_list}, space=dsv_space)
-    results.append({"attachSpecimen": attach_result})
-    print(
-        f"DEBUG attached {len(specimen_list)} specimen to DatasetVersion", file=sys.stderr)
+    written_specimens = [uuid_of(link["@id"]) for link in specimen_list]
+    try:
+        dsv_before = get_instance(dsv_id) or {}
+    except KGLookupError as e:
+        print(f"DEBUG could not read the specimens of the dataset version before replacing them: {e}",
+              file=sys.stderr)
+        dsv_before = None
+    if dsv_before is None and (refused_specimens or specimen_unknown_failure):
+        # the links of the specimens that were not written cannot be kept without knowing them
+        results.append({"attachSpecimen": {
+            "error": "The specimens of the dataset version were not updated: some specimens of the form were "
+                     "not written, and the dataset version could not be read to keep their links. "
+                     "Please retry the submission.",
+            "skipped": True,
+        }})
+    else:
+        before_specimens = [uuid_of(link["@id"]) for link in as_list((dsv_before or {}).get(V + "studiedSpecimen"))
+                            if isinstance(link, dict) and link.get("@id")]
+        links, kept = studied_specimen_links(before_specimens, written_specimens)
+        attach_result = KG_patch(dsv_id, {"studiedSpecimen": [{"@id": KG_PREFIX + u} for u in links]},
+                                 space=dsv_space)
+        results.append({"attachSpecimen": attach_result})
+        if kept:
+            results.append({"keptSpecimenLinks": {
+                "kept": [KG_PREFIX + u for u in kept],
+                "note": "These specimens were not written, so the dataset version keeps its links to them.",
+            }})
+        if "error" not in attach_result:
+            unlinked_report.extend(specimens_unlinked_from_dsv(before_specimens, set(links)))
+        print(f"DEBUG attached {len(links)} specimen to DatasetVersion ({len(kept)} kept)", file=sys.stderr)
+
+# ── 7. delete what the person removed in the form ────────────────────────────
+# The form remembers the KG instances it has held (kgLoaded) and sends those it no longer holds as
+# subjectMetadata.removedKg: [{kgId, label, kind}]. Only these are deleted, never anything the form did not hold.
+# An instance is deleted when it is a specimen or a specimen state of this dataset's collab space, was not written in
+# this submission, and nothing that is not itself being deleted still links to it. Instances that something still links
+# to are kept and reported with the reason. Referrers are asked for again (the KG updates its neighbours a moment
+# after a write), so a link that this submission has just removed does not block the deletion.
+
+SPECIMEN_TYPES = {f"{T}{name}" for name in (
+    "Subject", "SubjectState", "SubjectGroup", "SubjectGroupState",
+    "TissueSample", "TissueSampleState", "TissueSampleCollection", "TissueSampleCollectionState")}
+deleted_report = []
+not_deleted_report = []
+
+
+def inbound_referrers(instance_uuid):
+    """The uuids of the instances that link to this one (the KG's neighbours)."""
+    headers = {"accept": "*/*", "Authorization": "Bearer " + personal_token}
+    resp = kg_get_with_retry(f"{KG_API}{instance_uuid}/neighbors?stage=IN_PROGRESS", headers, not_found_ok=True)
+    if resp.status_code == 404:
+        return []
+    return [item["id"].split("/")[-1] for item in (resp.json().get("data", {}).get("inbound") or []) if item.get("id")]
+
+
+def still_links_to(referrer_uuid, target_uuid):
+    try:
+        payload = get_instance(referrer_uuid)
+    except KGLookupError:
+        return True          # cannot tell: do not delete
+    return payload is not None and target_uuid in json.dumps(payload)
+
+
+def delete_removed_instances(removed):
+    written_now = {u for entry in written_entries
+                   for u in [uuid_of(entry.get("kgId", ""))] + [uuid_of(st.get("kgId", "")) for st in entry.get("states", [])]}
+    pending = {}
+    for item in removed:
+        kg_id = (item or {}).get("kgId")
+        if not (isinstance(kg_id, str) and kg_id.startswith(KG_PREFIX)):
+            continue
+        u = uuid_of(kg_id)
+        label = (item.get("label") or "")
+        if u in written_now:
+            not_deleted_report.append({"id": kg_id, "label": label, "type": item.get("kind", ""),
+                                       "reason": "It was written again in this submission."})
+        else:
+            pending[u] = {"id": kg_id, "label": label, "type": item.get("kind", "")}
+    gone = set()
+    blockers = {}
+    progress = True
+    while pending and progress:
+        progress = False
+        for u in list(pending):
+            info = pending[u]
+            try:
+                inst = get_instance(u)
+                if inst is None:
+                    deleted_report.append({**info, "note": "was already gone"})
+                    gone.add(u); del pending[u]; progress = True
+                    continue
+                types = set(as_list(inst.get("@type")))
+                if not types & SPECIMEN_TYPES:
+                    not_deleted_report.append({**info, "reason": "It is not a subject, tissue sample or one of their states."})
+                    del pending[u]; continue
+                space = inst.get(_META_SPACE)
+                if space != dsv_space:
+                    not_deleted_report.append({**info, "reason": "It is in another space than this dataset's collab space."})
+                    del pending[u]; continue
+                info["type"] = next(iter(types & SPECIMEN_TYPES)).split("/")[-1]
+                found = [r for r in inbound_referrers(u) if r not in gone and r != u and still_links_to(r, u)]
+                if found:
+                    blockers[u] = found
+                    continue
+                headers = {"accept": "*/*", "Authorization": "Bearer " + personal_token}
+                resp = rq.delete(url=f"{KG_API}{u}", headers=headers)
+                print(f"DEBUG DELETE {u} → {resp.status_code}", file=sys.stderr)
+                if resp.ok or resp.status_code == 404:
+                    deleted_report.append(info)
+                    gone.add(u); del pending[u]; progress = True
+                else:
+                    _writes["failed"] += 1
+                    not_deleted_report.append({**info, "reason": f"The KG answered {resp.status_code} when it was asked to delete it."})
+                    del pending[u]
+            except KGLookupError as e:
+                not_deleted_report.append({**info, "reason": "The KG could not be asked: " + str(e)[:120]})
+                del pending[u]
+    for u, info in pending.items():
+        names = []
+        for r in blockers.get(u, []):
+            try:
+                inst = get_instance(r) or {}
+            except KGLookupError:
+                inst = {}
+            names.append(inst.get(V + "lookupLabel") or r)
+        not_deleted_report.append({**info, "reason": "Still linked from: " + ", ".join(names or ["another instance"]) + "."})
+
+
+removed_kg = (data.get("subjectMetadata") or {}).get("removedKg") or []
+if removed_kg:
+    delete_removed_instances(removed_kg)
+    print(f"DEBUG deleted {len(deleted_report)}, kept {len(not_deleted_report)} of {len(removed_kg)} removed instances",
+          file=sys.stderr)
 
 # ── done ──────────────────────────────────────────────────────────────────────
 
@@ -2184,6 +2597,10 @@ if failures:
     print(f"DEBUG UPLOAD INCOMPLETE: {len(failures)} item(s) failed or were skipped",
           file=sys.stderr)
 print(json.dumps({"results": results,
+                  "unlinked": unlinked_report,
+                  "deleted": deleted_report,
+                  "notDeleted": not_deleted_report,
+                  "writtenEntries": written_entries,
                   "partial": bool(failures),
                   "failures": failures,
                   "written": _writes["ok"],

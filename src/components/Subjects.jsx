@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { Form, Input, Select, Button, Radio, Tabs, Alert } from 'antd'
+import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal } from 'antd'
+import { withoutKgIdentity, hasKgEntries, removalWarning } from './kgIdentity.js'
 
 const { Option } = Select
 const { TabPane } = Tabs
@@ -295,6 +296,13 @@ const newGroup = (index) => ({
   groupState: newGroupState(),
   subjects: [newSubject()]
 })
+
+// Removes an entry from the form; asks first when the entry (or a state or member of it) was loaded from the
+// Knowledge Graph, since the submission unlinks it there but does not delete it.
+const confirmRemoval = (entry, warning, remove) => {
+  if (!hasKgEntries(entry)) { remove(); return }
+  Modal.confirm({ ...warning, okText: 'Remove', okButtonProps: { danger: true }, cancelText: 'Keep', onOk: remove })
+}
 
 // ─── shared select props ─────────────────────────────────────────────────────
 
@@ -1380,7 +1388,7 @@ export default function Subjects({ form, onChange, data = {} }) {
     const updated = subjectsData.map((s, idx) => {
       if (idx !== i) return s
       const states = s.states || []
-      const copy = { ...states[si], id: Date.now() + Math.random() }
+      const copy = { ...withoutKgIdentity(states[si]), id: Date.now() + Math.random() }
       const nextStates = [...states.slice(0, si + 1), copy, ...states.slice(si + 1)]
       // the copy lands at si+1, and everything from there on (the copy
       // itself, plus whatever used to follow the original) now has a
@@ -1406,7 +1414,7 @@ export default function Subjects({ form, onChange, data = {} }) {
   const duplicateSubject = (i) => {
     const u = [
       ...subjectsData.slice(0, i + 1),
-      { ...subjectsData[i], id: Date.now() + Math.random() },
+      { ...withoutKgIdentity(subjectsData[i]), id: Date.now() + Math.random() },
       ...subjectsData.slice(i + 1)
     ]
     setSubjectData(u); emit({ subjects: u })
@@ -1454,23 +1462,25 @@ export default function Subjects({ form, onChange, data = {} }) {
 
   const duplicateGroup = (gi) => {
     const copy = {
-      ...groups[gi],
+      ...withoutKgIdentity(groups[gi]),
       id:       Date.now() + Math.random(),
       name:     `${groups[gi].name} (copy)`,
-      subjects: groups[gi].subjects.map(s => ({ ...s, id: Date.now() + Math.random() }))
+      subjects: groups[gi].subjects.map(s => ({ ...withoutKgIdentity(s), id: Date.now() + Math.random() }))
     }
     updateGroups([...groups.slice(0, gi + 1), copy, ...groups.slice(gi + 1)])
   }
 
+  // the group's own ages, categories, attributes... are computed from its subjects, so they follow a removal
+  // (and are empty again when the last subject is gone)
   const removeSubjectFromGroup  = (gi, si) =>
     updateGroups(groups.map((g, i) =>
-      i === gi ? { ...g, subjects: g.subjects.filter((_, j) => j !== si) } : g
+      i === gi ? recomputeGroupStateFromSubjects({ ...g, subjects: g.subjects.filter((_, j) => j !== si) }) : g
     ))
 
   const duplicateSubjectInGroup = (gi, si) =>
     updateGroups(groups.map((g, i) => {
       if (i !== gi) return g
-      const copy = { ...g.subjects[si], id: Date.now() + Math.random() }
+      const copy = { ...withoutKgIdentity(g.subjects[si]), id: Date.now() + Math.random() }
       return { ...g, subjects: [...g.subjects.slice(0, si + 1), copy, ...g.subjects.slice(si + 1)] }
     }))
 
@@ -1618,7 +1628,7 @@ export default function Subjects({ form, onChange, data = {} }) {
       const subjects = g.subjects.map((s, j) => {
         if (j !== si) return s
         const states = s.states || []
-        const copy = { ...states[stateIdx], id: Date.now() + Math.random() }
+        const copy = { ...withoutKgIdentity(states[stateIdx]), id: Date.now() + Math.random() }
         const nextStates = [...states.slice(0, stateIdx + 1), copy, ...states.slice(stateIdx + 1)]
         return { ...s, states: recalculateAgeChainFrom(nextStates, stateIdx + 1, ageUnits) }
       })
@@ -1706,7 +1716,7 @@ export default function Subjects({ form, onChange, data = {} }) {
   const duplicateTissueSample = (i) => {
     const u = [
       ...tissueSamples.slice(0, i + 1),
-      { ...tissueSamples[i], id: Date.now() + Math.random() },
+      { ...withoutKgIdentity(tissueSamples[i]), id: Date.now() + Math.random() },
       ...tissueSamples.slice(i + 1)
     ]
     setTissueSamples(u); emit({ tissueSamples: u })
@@ -1744,7 +1754,7 @@ export default function Subjects({ form, onChange, data = {} }) {
     const updated = tissueSamples.map((s, idx) => {
       if (idx !== i) return s
       const states = s.states || []
-      const copy = { ...states[si], id: Date.now() + Math.random() }
+      const copy = { ...withoutKgIdentity(states[si]), id: Date.now() + Math.random() }
       const nextStates = [...states.slice(0, si + 1), copy, ...states.slice(si + 1)]
       return { ...s, states: recalculateAgeChainFrom(nextStates, si + 1, ageUnits) }
     })
@@ -1899,11 +1909,11 @@ export default function Subjects({ form, onChange, data = {} }) {
 
   const duplicateCollection = (ci) => {
     const copy = {
-      ...tissueCollections[ci],
+      ...withoutKgIdentity(tissueCollections[ci]),
       id:                Date.now() + Math.random(),
       collectionID:      `${tissueCollections[ci].collectionID} (copy)`,
       additionalRemarks: tissueCollections[ci].additionalRemarks || '',
-      samples:           tissueCollections[ci].samples.map(s => ({ ...s, id: Date.now() + Math.random() }))
+      samples:           tissueCollections[ci].samples.map(s => ({ ...withoutKgIdentity(s), id: Date.now() + Math.random() }))
     }
     updateCollections([...tissueCollections.slice(0, ci + 1), copy, ...tissueCollections.slice(ci + 1)])
   }
@@ -1919,7 +1929,7 @@ export default function Subjects({ form, onChange, data = {} }) {
   const removeSampleFromCollection  = (ci, si) => {
     const deletedId = tissueCollections[ci]?.samples?.[si]?.id
     const nextCollections = tissueCollections.map((c, i) =>
-      i === ci ? { ...c, samples: c.samples.filter((_, j) => j !== si) } : c)
+      i === ci ? recomputeCollectionStateFromSamples({ ...c, samples: c.samples.filter((_, j) => j !== si) }) : c)
     const { flatSubjects, grps } = stripSampleIdsFromSubjects(
       subjectsData, groups, deletedId ? [deletedId] : [])
     setTissueCollections(nextCollections)
@@ -1930,7 +1940,7 @@ export default function Subjects({ form, onChange, data = {} }) {
   const duplicateSampleInCollection = (ci, si) =>
     updateCollections(tissueCollections.map((c, i) => {
       if (i !== ci) return c
-      const copy = { ...c.samples[si], id: Date.now() + Math.random() }
+      const copy = { ...withoutKgIdentity(c.samples[si]), id: Date.now() + Math.random() }
       return { ...c, samples: [...c.samples.slice(0, si + 1), copy, ...c.samples.slice(si + 1)] }
     }))
 
@@ -2000,7 +2010,7 @@ export default function Subjects({ form, onChange, data = {} }) {
         ...c, samples: c.samples.map((s, j) => {
           if (j !== si) return s
           const states = s.states || []
-          const copy = { ...states[stateIdx], id: Date.now() + Math.random() }
+          const copy = { ...withoutKgIdentity(states[stateIdx]), id: Date.now() + Math.random() }
           const nextStates = [...states.slice(0, stateIdx + 1), copy, ...states.slice(stateIdx + 1)]
           return { ...s, states: recalculateAgeChainFrom(nextStates, stateIdx + 1, ageUnits) }
         })
@@ -2177,11 +2187,11 @@ export default function Subjects({ form, onChange, data = {} }) {
               <>
                 {subjectsData.map((field, index) => (
                   <SubjectRow key={field.id} field={field} index={index}
-                    onRemove={removeSubject} onDuplicate={duplicateSubject}
+                    onRemove={(i) => confirmRemoval(subjectsData[i], removalWarning('subject'), () => removeSubject(i))} onDuplicate={duplicateSubject}
                     onChange={handleSubjectChange}
                     onStateChange={handleSubjectStateChange}
                     onAddState={addSubjectState}
-                    onRemoveState={removeSubjectState}
+                    onRemoveState={(i, si) => confirmRemoval(subjectsData[i]?.states?.[si], removalWarning('time point', 'subject'), () => removeSubjectState(i, si))}
                     onDuplicateState={duplicateSubjectState}
                     {...subjectRowProps}
                   />
@@ -2206,7 +2216,7 @@ export default function Subjects({ form, onChange, data = {} }) {
                       />
                       <Button size="small" type="default" style={{ color: 'var(--button-color-primary)', borderColor: 'var(--button-color-primary)' }} onClick={() => duplicateGroup(gi)}>Duplicate group</Button>
                       <Button size="small" type="text" danger
-                        onClick={() => removeGroup(gi)}
+                        onClick={() => confirmRemoval(groups[gi], removalWarning('group'), () => removeGroup(gi))}
                       >
                         Remove group
                       </Button>
@@ -2304,12 +2314,12 @@ export default function Subjects({ form, onChange, data = {} }) {
                     {group.subjects.map((field, si) => (
                       <SubjectRow key={field.id} field={field} index={si}
                         label={`Subject ${si + 1}`}
-                        onRemove={(i)            => removeSubjectFromGroup(gi, i)}
+                        onRemove={(i)            => confirmRemoval(groups[gi]?.subjects?.[i], removalWarning('subject'), () => removeSubjectFromGroup(gi, i))}
                         onDuplicate={(i)         => duplicateSubjectInGroup(gi, i)}
                         onChange={(i, fOrP, val) => handleGroupSubjectChange(gi, i, fOrP, val)}
                         onStateChange={(i, si2, fOrP, val) => handleGroupSubjectStateChange(gi, i, si2, fOrP, val)}
                         onAddState={(i)          => addSubjectStateInGroup(gi, i)}
-                        onRemoveState={(i, si2)  => removeSubjectStateInGroup(gi, i, si2)}
+                        onRemoveState={(i, si2)  => confirmRemoval(groups[gi]?.subjects?.[i]?.states?.[si2], removalWarning('time point', 'subject'), () => removeSubjectStateInGroup(gi, i, si2))}
                         onDuplicateState={(i, si2) => duplicateSubjectStateInGroup(gi, i, si2)}
                         {...subjectRowProps}
                       />
@@ -2469,12 +2479,12 @@ export default function Subjects({ form, onChange, data = {} }) {
               <>
                 {tissueSamples.map((field, index) => (
                   <TissueSampleRow key={field.id} field={field} index={index}
-                    onRemove={removeTissueSample}
+                    onRemove={(i) => confirmRemoval(tissueSamples[i], removalWarning('tissue sample'), () => removeTissueSample(i))}
                     onDuplicate={duplicateTissueSample}
                     onChange={handleTissueSampleChange}
                     onStateChange={handleTissueSampleStateChange}
                     onAddState={addTissueSampleState}
-                    onRemoveState={removeTissueSampleState}
+                    onRemoveState={(i, si) => confirmRemoval(tissueSamples[i]?.states?.[si], removalWarning('time point', 'tissue sample'), () => removeTissueSampleState(i, si))}
                     onDuplicateState={duplicateTissueSampleState}
                     {...tissueRowProps}
                   />
@@ -2501,7 +2511,7 @@ export default function Subjects({ form, onChange, data = {} }) {
                         Duplicate collection
                       </Button>
                       <Button size="small" type="text" danger
-                        onClick={() => removeCollection(ci)}
+                        onClick={() => confirmRemoval(tissueCollections[ci], removalWarning('collection'), () => removeCollection(ci))}
                         disabled={tissueCollections.length === 1}
                       >
                         Remove collection
@@ -2651,12 +2661,12 @@ export default function Subjects({ form, onChange, data = {} }) {
 
                     {collection.samples.map((field, si) => (
                       <TissueSampleRow key={field.id} field={field} index={si}
-                        onRemove={(i)            => removeSampleFromCollection(ci, i)}
+                        onRemove={(i)            => confirmRemoval(tissueCollections[ci]?.samples?.[i], removalWarning('tissue sample'), () => removeSampleFromCollection(ci, i))}
                         onDuplicate={(i)         => duplicateSampleInCollection(ci, i)}
                         onChange={(i, fOrP, val) => handleCollectionSampleChange(ci, i, fOrP, val)}
                         onStateChange={(i, si2, fOrP, val) => handleCollectionSampleStateChange(ci, i, si2, fOrP, val)}
                         onAddState={(i)          => addCollectionSampleState(ci, i)}
-                        onRemoveState={(i, si2)  => removeCollectionSampleState(ci, i, si2)}
+                        onRemoveState={(i, si2)  => confirmRemoval(tissueCollections[ci]?.samples?.[i]?.states?.[si2], removalWarning('time point', 'tissue sample'), () => removeCollectionSampleState(ci, i, si2))}
                         onDuplicateState={(i, si2) => duplicateCollectionSampleState(ci, i, si2)}
                         hideSubjectLink
                         {...tissueRowProps}

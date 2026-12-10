@@ -9,6 +9,7 @@ import {
   ReloadOutlined,
   DownloadOutlined,
 } from '@ant-design/icons'
+import { describeUnlinked, describeDeleted } from './kgIdentity.js'
 
 export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocxToZammad, downloadDocx, dataDescriptorEnabled, getTicketId, downloadJson, formData, getMissing, onGoToStep }) {
 
@@ -44,6 +45,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
   const [status, setStatus]             = useState(null)
   const [errorDetail, setErrorDetail]   = useState('')
   const [modalVisible, setModalVisible] = useState(false)
+  const [unlinked, setUnlinked]         = useState([])     // what the submission unlinked in the Knowledge Graph
 
   // ── download the form data as a JSON file ─────────────────────────────────
   // The parent (StepsWizard) owns the form data and passes `downloadJson`, which
@@ -79,6 +81,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
     if (open.length) { setMissing(open); return }
     setStatus('loading')
     setErrorDetail('')
+    setUnlinked([])
     setModalVisible(true)
 
     // ── step 1: fetch ticket ID silently ──────────────────────────────────────
@@ -129,6 +132,8 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
         }
       } else if (kgResult.ok && !kgResult.data?.error) {
         kgSucceeded = true
+        const gone = new Set((kgResult.data?.deleted || []).map(d => d.id))      // a deleted instance is not also listed as unlinked
+        setUnlinked([...describeDeleted(kgResult.data?.deleted, kgResult.data?.notDeleted), ...describeUnlinked((kgResult.data?.unlinked || []).filter(u => !gone.has(u.id)))])
       } else {
         kgErrorDetail = kgResult.data?.error || kgResult.data?.message || `Server error ${kgResult.status}`
       }
@@ -160,6 +165,21 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
   }
 
   const handleReload = () => window.location.reload()
+
+  const unlinkedNote = unlinked.length > 0 && (
+    <Alert
+      type="info"
+      showIcon
+      style={{ textAlign: 'left', marginTop: 12 }}
+      message={`${unlinked.length} change${unlinked.length === 1 ? '' : 's'} in the Knowledge Graph for what you removed`}
+      description={
+        <>
+          <div>These were removed in the form. What nothing else links to is deleted in the Knowledge Graph; the rest is kept and listed with the reason.</div>
+          <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{unlinked.map((line, i) => <li key={i}>{line}</li>)}</ul>
+        </>
+      }
+    />
+  )
 
   const downloadButton = (
     <Button
@@ -257,7 +277,9 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
             extra={[
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
-          />
+          >
+            {unlinkedNote}
+          </Result>
         )}
 
         {/* ── KG succeeded but Zammad failed ── */}
@@ -271,6 +293,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
           >
+            {unlinkedNote}
             <Alert
               type="warning"
               showIcon
