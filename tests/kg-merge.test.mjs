@@ -101,3 +101,63 @@ test('tissue samples from the KG are linked to the form\'s own subject, groups a
   assert.equal(sm.tissueCollections.length, 2)                      // C1 / c1 are the same collection
   assert.ok(added.subjects >= 3)
 })
+
+// ── the @id of Knowledge Graph instances (kgId) ──────────────────────────────────────────
+const K = (n) => `https://kg.ebrains.eu/api/instances/${n}`
+
+test('entries added from the KG keep their kgId and the kgId of their states', () => {
+  const fromKg = { subjectMetadata: { subjects: [{ id: 1, kgId: K('s1'), loadedStates: [{ kgId: K('st1'), lookupLabel: 'm1 state' }], subjectID: 'm1', states: [{ id: 2, kgId: K('st1'), lookupLabel: 'm1 state' }] }] } }
+  const { data } = mergeKgIntoForm({ subjectMetadata: { subjects: [] } }, fromKg)
+  const s = data.subjectMetadata.subjects[0]
+  assert.equal(s.kgId, K('s1'))
+  assert.equal(s.states[0].kgId, K('st1'))
+  assert.equal(s.states[0].lookupLabel, 'm1 state')
+  assert.deepEqual(s.loadedStates, [{ kgId: K('st1'), lookupLabel: 'm1 state' }])
+})
+
+test('a subject renamed in the draft is matched to its KG copy by kgId, not added a second time', () => {
+  const draft = { subjectMetadata: { subjects: [{ id: 5, kgId: K('s1'), subjectID: 'm1-renamed', states: [{ id: 6, kgId: K('st1') }] }] } }
+  const fromKg = { subjectMetadata: { subjects: [{ id: 1, kgId: K('s1'), subjectID: 'm1', states: [{ id: 2, kgId: K('st1') }] }] } }
+  const { data, added } = mergeKgIntoForm(draft, fromKg)
+  assert.deepEqual(data.subjectMetadata.subjects.map(s => s.subjectID), ['m1-renamed'])
+  assert.equal(added.subjects, 0)
+  const { data: kgWins } = mergeKgIntoForm(draft, fromKg, { prefer: 'kg' })
+  assert.deepEqual(kgWins.subjectMetadata.subjects.map(s => [s.subjectID, s.kgId]), [['m1', K('s1')]])
+})
+
+test('two KG instances with the same label are not taken for the same entry', () => {
+  const draft = { subjectMetadata: { subjects: [{ id: 5, kgId: K('a'), subjectID: 'm1', states: [{}] }] } }
+  const fromKg = { subjectMetadata: { subjects: [{ id: 1, kgId: K('b'), subjectID: 'm1', states: [{}] }] } }
+  const { data } = mergeKgIntoForm(draft, fromKg, { prefer: 'kg' })
+  assert.deepEqual(data.subjectMetadata.subjects.map(s => s.kgId), [K('a')])
+})
+
+test('a draft subject without kgId still matches its KG copy by subject ID', () => {
+  const draft = { subjectMetadata: { subjects: [{ id: 5, subjectID: 'm1', states: [{ id: 6 }] }] } }
+  const fromKg = { subjectMetadata: { subjects: [{ id: 1, kgId: K('s1'), subjectID: 'm1', states: [{ id: 2, kgId: K('st1') }] }] } }
+  const { data, added } = mergeKgIntoForm(draft, fromKg)
+  assert.equal(added.subjects, 0)
+  assert.equal(data.subjectMetadata.subjects[0].kgId, undefined)        // the draft's entry wins, as it is
+})
+
+test('members of a matched group that only the KG has are added with their kgId; a renamed member is not', () => {
+  const draft = { subjectMetadata: { subjectGroups: [{ id: 7, kgId: K('g'), name: 'G', subjects: [{ id: 8, kgId: K('s1'), subjectID: 'renamed', states: [{}] }] }] } }
+  const fromKg = { subjectMetadata: { subjectGroups: [{ id: 1, kgId: K('g'), name: 'G', subjects: [
+    { id: 2, kgId: K('s1'), subjectID: 'm1', states: [{}] },
+    { id: 3, kgId: K('s2'), subjectID: 'm2', states: [{}] },
+  ] }] } }
+  const { data } = mergeKgIntoForm(draft, fromKg)
+  assert.deepEqual(data.subjectMetadata.subjectGroups[0].subjects.map(s => [s.subjectID, s.kgId]), [['renamed', K('s1')], ['m2', K('s2')]])
+})
+
+test('a KG sample is linked to the draft subject and time point with the same kgId', () => {
+  const draft = { subjectMetadata: { subjects: [{ id: 5, kgId: K('s1'), subjectID: 'renamed', states: [{ id: 50, kgId: K('new?') }, { id: 51, kgId: K('st2') }] }] } }
+  const fromKg = { subjectMetadata: {
+    subjects: [{ id: 1, kgId: K('s1'), subjectID: 'm1', states: [{ id: 10, kgId: K('st2') }] }],
+    tissueSamples: [{ id: 3, kgId: K('t1'), sampleID: 't1', linkedSubjectId: 1, linkedSubjectStateId: 10, states: [{}] }],
+  } }
+  const { data } = mergeKgIntoForm(draft, fromKg)
+  const t = data.subjectMetadata.tissueSamples[0]
+  assert.equal(t.linkedSubjectId, 5)
+  assert.equal(t.linkedSubjectStateId, 51)
+})

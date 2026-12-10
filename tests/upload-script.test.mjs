@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyWrittenIdentities } from '../src/components/kgIdentity.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const SCRIPT = path.join(here, '../server/routes/python_scripts/python_upload_json.py')
@@ -33,7 +34,7 @@ const kgInstance = (n, type, props = {}) => ({
 
 // Runs the script on `form` (the wizard's form data) with `instances` already in the KG.
 // Returns the script's JSON output, the write requests it sent, and the instances the KG holds afterwards.
-function runUpload({ form, instances = [], goneOnPatch = [] }) {
+function runUpload({ form, instances = [], dsvProps = {}, goneOnPatch = [] }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'upload-script-'))
   try {
     const statePath = path.join(dir, 'state.json')
@@ -41,7 +42,7 @@ function runUpload({ form, instances = [], goneOnPatch = [] }) {
     const formPath = path.join(dir, 'form.json')
     writeFileSync(statePath, JSON.stringify({
       instances: [
-        { '@id': KG + DSV, '@type': [T + 'DatasetVersion'], space: SPACE },
+        { ...kgInstance(0, 'DatasetVersion', dsvProps), '@id': KG + DSV },
         { '@id': KG + DATASET, '@type': [T + 'Dataset'], space: SPACE },
         ...instances,
       ],
@@ -161,3 +162,300 @@ test('an instance that is gone when it is patched is created again with internal
     assert.equal(byId[uuid(n)][V + 'internalIdentifier'], label)
   }
 })
+
+// ── entries identified by the @id they were loaded with (kgId) ──────────────────────────
+const ref = (n) => ({ '@id': KG + uuid(n) })
+const loaded = (...pairs) => pairs.map(([n, lookupLabel]) => ({ kgId: KG + uuid(n), lookupLabel }))
+const loadedState = (n, lookupLabel, fields = {}) => ({ id: 1000 + n, kgId: KG + uuid(n), lookupLabel, ...fields })
+const linksOf = (inst) => [].concat(inst[V + 'studiedState'] || []).map(x => x['@id'])
+const created = (writes, type) => writes.filter(w => w.method === 'POST' && w.body['@type']?.includes(T + type))
+
+test('a loaded state is patched by its @id and keeps its label, whatever the label looks like', { skip: noPython }, () => {
+  // the case seen on production: a curator's state labelled "m110 state" was not found under "m110_state1"
+  const { writes, byId, ofType } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'm110 state']), subjectID: 'm110',
+      states: [loadedState(2, 'm110 state', { age: '3', ageUnit: KG + uuid(90) })] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'm110', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'm110 state', ageCategory: ref(91) }),
+    ],
+  })
+  assert.equal(created(writes, 'SubjectState').length, 0)
+  assert.equal(ofType('SubjectState').length, 1)
+  assert.equal(byId[uuid(2)][V + 'lookupLabel'], 'm110 state')
+  assert.deepEqual(byId[uuid(2)][V + 'ageCategory'], ref(91))          // not sent, so kept
+  assert.equal(byId[uuid(2)][V + 'age'].value, '3')
+  assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(2)])
+})
+
+test('without @id an entry is still matched by its lookup label before anything is created', { skip: noPython }, () => {
+  const { writes, ofType } = runUpload({
+    form: { subjectMetadata: { subjects: [subjectForm('sub-01'), { ...subjectForm('sub-02'), id: 101 }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'sub-01', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'sub-01_state1' }),
+    ],
+  })
+  assert.ok(writes.some(w => w.method === 'PATCH' && w.uuid === uuid(1)))
+  assert.ok(writes.some(w => w.method === 'PATCH' && w.uuid === uuid(2)))
+  assert.deepEqual(ofType('Subject').map(s => s[V + 'lookupLabel']).sort(), ['sub-01', 'sub-02'])
+  assert.equal(created(writes, 'Subject').length, 1)
+})
+
+test('states that the form did not load stay linked to the subject', { skip: noPython }, () => {
+  const { byId } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 's_state1']), subjectID: 's',
+      states: [loadedState(2, 's_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2), ref(3)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 's_state1' }),
+      kgInstance(3, 'SubjectState', { lookupLabel: 'added by the curator later' }),
+    ],
+  })
+  assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(2), KG + uuid(3)])
+})
+
+test('a subject matched by label keeps the states it links to', { skip: noPython }, () => {
+  const { byId, ofType } = runUpload({
+    form: { subjectMetadata: { subjects: [subjectForm('s')] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(3)] }),
+      kgInstance(3, 'SubjectState', { lookupLabel: 's state', ageCategory: ref(91) }),
+    ],
+  })
+  const fresh = ofType('SubjectState').find(st => st[V + 'lookupLabel'] === 's_state1')
+  assert.ok(fresh, 'the form state is written under a new label')
+  assert.deepEqual(linksOf(byId[uuid(1)]), [fresh['@id'], KG + uuid(3)])
+})
+
+test('a removed time point is unlinked, not deleted, and listed in the result', { skip: noPython }, () => {
+  const { byId, output, writes } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 's_state1'], [3, 's_state2']), subjectID: 's',
+      states: [loadedState(3, 's_state2')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2), ref(3)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 's_state1' }),
+      kgInstance(3, 'SubjectState', { lookupLabel: 's_state2', descendedFrom: ref(2) }),
+    ],
+  })
+  assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(3)])
+  assert.ok(byId[uuid(2)], 'the removed state is still in the KG')
+  assert.ok(!writes.some(w => w.uuid === uuid(2)))
+  assert.deepEqual(output.unlinked, [{ type: 'SubjectState', id: KG + uuid(2), label: 's_state1', unlinkedFrom: "subject 's'" }])
+  assert.equal(output.partial, false)
+})
+
+test('reordered time points keep their labels; the chain follows the form order', { skip: noPython }, () => {
+  const { byId } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 's_state1'], [3, 's_state2']), subjectID: 's',
+      states: [loadedState(3, 's_state2'), loadedState(2, 's_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2), ref(3)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 's_state1' }),
+      kgInstance(3, 'SubjectState', { lookupLabel: 's_state2', descendedFrom: ref(2) }),
+    ],
+  })
+  assert.equal(byId[uuid(2)][V + 'lookupLabel'], 's_state1')
+  assert.equal(byId[uuid(3)][V + 'lookupLabel'], 's_state2')
+  assert.deepEqual(byId[uuid(2)][V + 'descendedFrom'], ref(3))
+  assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(3), KG + uuid(2)])
+})
+
+test('a new time point gets a label that no loaded state of the subject has, removed ones included', { skip: noPython }, () => {
+  const { byId, ofType, writes } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 's_state1'], [3, 's_state2']), subjectID: 's',
+      states: [loadedState(2, 's_state1'), { id: 7, age: '9' }] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2), ref(3)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 's_state1' }),
+      kgInstance(3, 'SubjectState', { lookupLabel: 's_state2' }),
+    ],
+  })
+  assert.ok(!writes.some(w => w.uuid === uuid(3)), 'the removed state is not reused for the new time point')
+  const fresh = ofType('SubjectState').find(st => st[V + 'lookupLabel'] === 's_state3')
+  assert.ok(fresh)
+  assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(2), fresh['@id']])
+})
+
+test('an @id that is no longer in the KG is reported and nothing is created for it', { skip: noPython }, () => {
+  const { writes, output } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: [], subjectID: 'gone', states: [{ id: 2 }] }] } },
+  })
+  assert.equal(created(writes, 'Subject').length, 0)
+  assert.equal(created(writes, 'SubjectState').length, 0)
+  assert.equal(output.partial, true)
+  assert.match(output.failures[0].error, /no longer in the Knowledge Graph/)
+})
+
+test('a subject from another space is not written; a state the subject links to in another space is patched there', { skip: noPython }, () => {
+  const other = 'collab-d-other'
+  const { writes, output } = runUpload({
+    form: { subjectMetadata: { subjects: [
+      { id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'shared state']), subjectID: 's', states: [loadedState(2, 'shared state')] },
+      { id: 5, kgId: KG + uuid(5), loadedStates: [], subjectID: 'foreign', states: [{ id: 6 }] },
+    ] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2)] }),
+      { ...kgInstance(2, 'SubjectState', { lookupLabel: 'shared state' }), space: other },
+      { ...kgInstance(5, 'Subject', { lookupLabel: 'foreign' }), space: other },
+    ],
+  })
+  const statePatch = writes.find(w => w.method === 'PATCH' && w.uuid === uuid(2))
+  assert.equal(statePatch.space, other)
+  assert.ok(!writes.some(w => w.uuid === uuid(5)))
+  assert.equal(output.failures.length, 1)
+  assert.match(output.failures[0].error, /foreign.*is in the space collab-d-other/)
+})
+
+test('two form entries with the same @id: the second is not written', { skip: noPython }, () => {
+  const entry = (id) => ({ id, kgId: KG + uuid(1), loadedStates: [], subjectID: 's', states: [{ id: id + 1 }] })
+  const { writes, output } = runUpload({
+    form: { subjectMetadata: { subjects: [entry(10), entry(20)] } },
+    instances: [kgInstance(1, 'Subject', { lookupLabel: 's' })],
+  })
+  assert.equal(writes.filter(w => w.method === 'PATCH' && w.uuid === uuid(1)).length, 1)
+  assert.match(output.failures[0].error, /written by another entry of the form/)
+})
+
+test('groups and collections: patched by @id, their state keeps its label, other states stay linked', { skip: noPython }, () => {
+  const { byId, writes } = runUpload({
+    form: { subjectMetadata: {
+      subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: loaded([11, 'Patients state']), name: 'Patients',
+        groupState: { kgId: KG + uuid(11), lookupLabel: 'Patients state', ageMin: '3' }, subjects: [] }],
+      tissueCollections: [{ id: 2, kgId: KG + uuid(20), loadedStates: loaded([21, 'slices state']), collectionID: 'slices',
+        collectionState: { kgId: KG + uuid(21), lookupLabel: 'slices state', attribute: [KG + uuid(92)] }, samples: [] }],
+    } },
+    instances: [
+      kgInstance(10, 'SubjectGroup', { lookupLabel: 'Patients', studiedState: [ref(11), ref(12)] }),
+      kgInstance(11, 'SubjectGroupState', { lookupLabel: 'Patients state' }),
+      kgInstance(12, 'SubjectGroupState', { lookupLabel: 'not loaded' }),
+      kgInstance(20, 'TissueSampleCollection', { lookupLabel: 'slices', studiedState: [ref(21)] }),
+      kgInstance(21, 'TissueSampleCollectionState', { lookupLabel: 'slices state' }),
+    ],
+  })
+  assert.equal(created(writes, 'SubjectGroupState').length, 0)
+  assert.equal(created(writes, 'TissueSampleCollectionState').length, 0)
+  assert.equal(byId[uuid(11)][V + 'lookupLabel'], 'Patients state')
+  assert.equal(byId[uuid(11)][V + 'age'].minValue, '3')
+  assert.equal(byId[uuid(21)][V + 'lookupLabel'], 'slices state')
+  assert.deepEqual(linksOf(byId[uuid(10)]), [KG + uuid(11), KG + uuid(12)])
+  assert.deepEqual(linksOf(byId[uuid(20)]), [KG + uuid(21)])
+})
+
+test('a tissue sample: patched by @id, a removed state unlinked and listed', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: { tissueSamples: [{ id: 1, kgId: KG + uuid(30), loadedStates: loaded([31, 'ts fresh'], [32, 'ts fixed']), sampleID: 'ts',
+      states: [loadedState(31, 'ts fresh')] }] } },
+    instances: [
+      kgInstance(30, 'TissueSample', { lookupLabel: 'ts', studiedState: [ref(31), ref(32)] }),
+      kgInstance(31, 'TissueSampleState', { lookupLabel: 'ts fresh' }),
+      kgInstance(32, 'TissueSampleState', { lookupLabel: 'ts fixed' }),
+    ],
+  })
+  assert.deepEqual(linksOf(byId[uuid(30)]), [KG + uuid(31)])
+  assert.deepEqual(output.unlinked.map(u => [u.type, u.label, u.unlinkedFrom]), [['TissueSampleState', 'ts fixed', "tissue sample 'ts'"]])
+})
+
+test('a specimen no longer in the form is unlinked from the dataset version and listed', { skip: noPython }, () => {
+  const { output, byId } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'a_state1']), subjectID: 'a', states: [loadedState(2, 'a_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'a', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'a_state1' }),
+      kgInstance(3, 'Subject', { lookupLabel: 'b' }),
+    ],
+    dsvProps: { studiedSpecimen: [ref(1), ref(3)] },
+  })
+  assert.deepEqual([].concat(byId[DSV][V + 'studiedSpecimen']).map(x => x['@id']), [KG + uuid(1)])
+  assert.ok(byId[uuid(3)], 'the subject is still in the KG')
+  assert.deepEqual(output.unlinked, [{ type: 'Subject', id: KG + uuid(3), label: 'b', unlinkedFrom: 'dataset version' }])
+})
+
+// ── the form after a submission, stale @ids and copied entries ───────────────────────────
+const specimensOf = (byId) => [].concat(byId[DSV][V + 'studiedSpecimen'] || []).map(x => x['@id'])
+const resultOf = (output, key) => output.results.find(r => r[key])?.[key]
+// the KG after one run, as the instances to start the next run with (runUpload adds the dataset version itself)
+const carriedOver = (run) => ({
+  instances: run.instances.filter(i => ![KG + DSV, KG + DATASET].includes(i['@id'])),
+  dsvProps: { studiedSpecimen: run.byId[DSV][V + 'studiedSpecimen'] },
+})
+
+test('a second submission from the same form writes to the instances of the first and unlinks a removed time point', { skip: noPython }, () => {
+  const unit = KG + uuid(90)
+  const subject = { id: 1, subjectID: 'm1', states: [
+    { id: 11, age: '5', ageUnit: unit }, { id: 12, age: '10', ageUnit: unit }, { id: 13, age: '20', ageUnit: unit },
+  ] }
+  const first = runUpload({ form: { subjectMetadata: { subjects: [subject] } } })
+  const form = applyWrittenIdentities({ subjects: [subject] }, first.output.writtenEntries)
+  const [entry] = form.subjects
+  assert.equal(entry.kgId, first.ofType('Subject')[0]['@id'])
+  assert.deepEqual(entry.loadedStates.map(st => st.lookupLabel), ['m1_state1', 'm1_state2', 'm1_state3'])
+  const [state1, state2, state3] = entry.states
+
+  const second = runUpload({
+    form: { subjectMetadata: { subjects: [{ ...entry, states: [state1, state3] }] } },
+    ...carriedOver(first),
+  })
+  assert.equal(created(second.writes, 'Subject').length, 0)
+  assert.equal(created(second.writes, 'SubjectState').length, 0)
+  const subjectUuid = entry.kgId.split('/').pop()
+  assert.deepEqual(linksOf(second.byId[subjectUuid]), [state1.kgId, state3.kgId])
+  const third = second.byId[state3.kgId.split('/').pop()]
+  assert.equal(third[V + 'lookupLabel'], 'm1_state3')
+  assert.equal(third[V + 'age'].value, '20')
+  assert.deepEqual(second.output.unlinked, [{ type: 'SubjectState', id: state2.kgId, label: 'm1_state2', unlinkedFrom: "subject 'm1'" }])
+  assert.deepEqual(specimensOf(second.byId), [entry.kgId])
+})
+
+test('a subject whose @id is no longer in the KG keeps its link from the dataset version, and the result says so', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: { subjects: [
+      { id: 1, kgId: KG + uuid(1), loadedStates: [], subjectID: 'gone', states: [{ id: 2 }] },
+      subjectForm('new'),
+    ] } },
+    instances: [kgInstance(5, 'Subject', { lookupLabel: 'not in the form' })],
+    dsvProps: { studiedSpecimen: [ref(1), ref(5)] },
+  })
+  const fresh = Object.values(byId).find(i => i[V + 'lookupLabel'] === 'new')
+  assert.deepEqual(specimensOf(byId), [fresh['@id'], KG + uuid(1)])
+  assert.deepEqual(resultOf(output, 'keptSpecimenLinks').kept, [KG + uuid(1)])
+  assert.deepEqual(output.unlinked.map(u => u.id), [KG + uuid(5)])
+  assert.equal(output.partial, true)
+})
+
+test('a subject group whose @id is no longer in the KG keeps its link and the links of its subjects', { skip: noPython }, () => {
+  const { byId, output, writes } = runUpload({
+    form: { subjectMetadata: {
+      subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: [], name: 'G', groupState: {},
+        subjects: [{ id: 2, kgId: KG + uuid(1), loadedStates: [], subjectID: 'member', states: [{ id: 3 }] }] }],
+      subjects: [subjectForm('new')],
+    } },
+    instances: [kgInstance(1, 'Subject', { lookupLabel: 'member' }), kgInstance(5, 'Subject', { lookupLabel: 'not in the form' })],
+    dsvProps: { studiedSpecimen: [ref(10), ref(1), ref(5)] },
+  })
+  assert.ok(!writes.some(w => w.uuid === uuid(1)), 'the member of a group that is not written is not written')
+  const fresh = Object.values(byId).find(i => i[V + 'lookupLabel'] === 'new')
+  assert.deepEqual(specimensOf(byId), [fresh['@id'], KG + uuid(10), KG + uuid(1)])
+  assert.deepEqual(output.unlinked.map(u => u.id), [KG + uuid(5)])
+})
+
+for (const copyFirst of [true, false]) {
+  test(`a copy of a loaded subject with the same ID is refused, ${copyFirst ? 'before' : 'after'} the original`, { skip: noPython }, () => {
+    const original = { id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 's_state1']), subjectID: 's', states: [loadedState(2, 's_state1')] }
+    const copy = { id: 7, subjectID: 's', states: [{ id: 8, age: '99' }] }
+    const { writes, byId, output } = runUpload({
+      form: { subjectMetadata: { subjects: copyFirst ? [copy, original] : [original, copy] } },
+      instances: [
+        kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2)] }),
+        kgInstance(2, 'SubjectState', { lookupLabel: 's_state1' }),
+      ],
+    })
+    assert.equal(writes.filter(w => w.method === 'PATCH' && w.uuid === uuid(1)).length, 1)
+    assert.equal(created(writes, 'Subject').length, 0)
+    assert.equal(created(writes, 'SubjectState').length, 0)
+    assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(2)])
+    assert.deepEqual(specimensOf(byId), [KG + uuid(1)])
+    assert.equal(output.failures.length, 1)
+    assert.match(output.failures[0].error, /same label as .*another entry of the form/)
+  })
+}

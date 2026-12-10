@@ -118,7 +118,7 @@ test('a subject group with its group state; its members are not repeated as plai
   assert.equal(g.name, 'Patients')
   assert.deepEqual(g.subjects.map(x => x.subjectID), ['p-1'])
   assert.deepEqual(data.subjectMetadata.subjects.map(x => x.subjectID), ['free'])
-  assert.deepEqual(g.groupState, { ageCategory: [KG + id(32)], attribute: [KG + id(33)], handedness: [KG + id(34)], pathology: [KG + id(9)], ageMin: '59', ageMinUnit: KG + id(30), ageMax: '92', ageMaxUnit: KG + id(30) })
+  assert.deepEqual(g.groupState, { kgId: KG + id(60), lookupLabel: '', ageCategory: [KG + id(32)], attribute: [KG + id(33)], handedness: [KG + id(34)], pathology: [KG + id(9)], ageMin: '59', ageMinUnit: KG + id(30), ageMax: '92', ageMaxUnit: KG + id(30) })
   assert.equal(g.additionalRemarks, 'grp')
   assert.equal(counts.groups, 1)
 })
@@ -155,7 +155,7 @@ test('tissue samples: flat ones keep the link to the subject and time point, col
   assert.deepEqual(c.samples.map(x => x.sampleID), ['cs1'])
   assert.equal(c.samples[0].linkedSubjectId, null)                // linked through the collection
   assert.equal(c.linkedSubjectId, sub.id); assert.equal(c.linkedSubjectStateId, sub.states[0].id)
-  assert.deepEqual(c.collectionState, { attribute: [KG + id(33)], ageMin: '5', ageMinUnit: KG + id(30), ageMax: '9', ageMaxUnit: KG + id(30) })
+  assert.deepEqual(c.collectionState, { kgId: KG + id(80), lookupLabel: 'c1_state', attribute: [KG + id(33)], ageMin: '5', ageMinUnit: KG + id(30), ageMax: '9', ageMaxUnit: KG + id(30) })
   assert.equal(c.additionalRemarks, 'rem')
   assert.equal(counts.tissueSamples, 2); assert.equal(counts.collections, 1)
   assert.equal(data.experiments.subjectschoice, 'Yes')
@@ -166,4 +166,67 @@ test('tissue samples alone also switch the subject step on', () => {
   const { data } = buildFormFromKg({ dsvId: id(100), dsv, dataset, byId, subjects: [], samples: [lone] })
   assert.equal(data.experiments.subjectschoice, 'Yes')
   assert.equal(data.subjectMetadata.tissueSamples[0].states.length, 1)
+})
+
+// ── KG identity: which instance each entry came from ─────────────────────────────────
+
+test('a subject keeps its @id, and each state its @id and the label it was loaded with', () => {
+  const { data } = buildFormFromKg({ dsvId: id(100), dsv, dataset, byId, subjects: [subject] })
+  const s = data.subjectMetadata.subjects[0]
+  assert.equal(s.kgId, KG + id(22))
+  assert.deepEqual(s.states.map(x => [x.kgId, x.lookupLabel]), [[KG + id(20), 'sub-035_state1'], [KG + id(21), 'sub-035_state2']])
+  assert.deepEqual(s.loadedStates, [{ kgId: KG + id(20), lookupLabel: 'sub-035_state1' }, { kgId: KG + id(21), lookupLabel: 'sub-035_state2' }])
+})
+
+test('a state label that does not follow <subject>_state<n> is kept as loaded', () => {
+  const local = { ...byId }
+  const put2 = (i) => { local[uuidOf(i['@id'])] = i; return i }
+  put2(inst(110, 'SubjectState', { lookupLabel: 'm110 state', ageCategory: ref(32) }))
+  const m110 = inst(111, 'Subject', { lookupLabel: 'm110', studiedState: [ref(110)] })
+  const { data } = buildFormFromKg({ dsvId: id(100), dsv, dataset, byId: local, subjects: [m110] })
+  const s = data.subjectMetadata.subjects[0]
+  assert.equal(s.states[0].lookupLabel, 'm110 state')
+  assert.equal(s.states[0].kgId, KG + id(110))
+})
+
+test('a state that could not be read is not listed as loaded', () => {
+  const partial = inst(23, 'Subject', { lookupLabel: 'sub-036', studiedState: [ref(20), ref(999)] })
+  const { data } = buildFormFromKg({ dsvId: id(100), dsv, dataset, byId, subjects: [partial] })
+  assert.deepEqual(data.subjectMetadata.subjects[0].loadedStates.map(x => x.kgId), [KG + id(20)])
+})
+
+test('groups, tissue samples and collections keep their @id and the @id of their states', () => {
+  const local = { ...byId }
+  const put2 = (i) => { local[uuidOf(i['@id'])] = i; return i }
+  put2(inst(60, 'SubjectGroupState', { lookupLabel: 'Patients state' }))
+  const group = inst(61, 'SubjectGroup', { lookupLabel: 'Patients', studiedState: [ref(60)] })
+  put2(inst(70, 'TissueSampleState', { lookupLabel: 'ts1 fresh' }))
+  const flat = inst(74, 'TissueSample', { lookupLabel: 'ts1', studiedState: [ref(70)] })
+  put2(inst(80, 'TissueSampleCollectionState', { lookupLabel: 'c1_state' }))
+  put2(inst(81, 'TissueSampleState', { lookupLabel: 'cs1_state1' }))
+  const coll = inst(82, 'TissueSampleCollection', { lookupLabel: 'c1', studiedState: [ref(80)] })
+  const inColl = inst(83, 'TissueSample', { lookupLabel: 'cs1', isPartOf: ref(82), studiedState: [ref(81)] })
+  const { data } = buildFormFromKg({ dsvId: id(100), dsv, dataset, byId: local, subjects: [], groups: [group], samples: [flat, inColl], collections: [coll] })
+  const sm = data.subjectMetadata
+  assert.equal(sm.subjectGroups[0].kgId, KG + id(61))
+  assert.equal(sm.subjectGroups[0].groupState.kgId, KG + id(60))
+  assert.equal(sm.subjectGroups[0].groupState.lookupLabel, 'Patients state')
+  assert.deepEqual(sm.subjectGroups[0].loadedStates, [{ kgId: KG + id(60), lookupLabel: 'Patients state' }])
+  assert.equal(sm.tissueSamples[0].kgId, KG + id(74))
+  assert.deepEqual(sm.tissueSamples[0].states.map(x => [x.kgId, x.lookupLabel]), [[KG + id(70), 'ts1 fresh']])
+  assert.deepEqual(sm.tissueSamples[0].loadedStates, [{ kgId: KG + id(70), lookupLabel: 'ts1 fresh' }])
+  const c = sm.tissueCollections[0]
+  assert.equal(c.kgId, KG + id(82))
+  assert.equal(c.collectionState.kgId, KG + id(80))
+  assert.equal(c.samples[0].kgId, KG + id(83))
+  assert.equal(c.samples[0].states[0].kgId, KG + id(81))
+})
+
+test('a group without a state loads without a state @id', () => {
+  const group = inst(65, 'SubjectGroup', { lookupLabel: 'Empty', studiedState: [] })
+  const { data } = buildFormFromKg({ dsvId: id(100), dsv, dataset, byId, subjects: [], groups: [group] })
+  const g = data.subjectMetadata.subjectGroups[0]
+  assert.equal(g.kgId, KG + id(65))
+  assert.deepEqual(g.loadedStates, [])
+  assert.equal(g.groupState.kgId, undefined)
 })

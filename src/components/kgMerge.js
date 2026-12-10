@@ -3,7 +3,9 @@
 //   - a field that the form already has stays as it is (the draft / the person's entries win), an empty one is filled;
 //   - lists of plain values (techniques, data types, ...) get the missing values added;
 //   - lists of people, subjects, channels and publications get the entries added that are not in the form yet
-//     (matched by ORCID or name, subject ID, channel text, DOI).
+//     (matched by ORCID or name, subject ID, channel text, DOI). Subjects, groups, tissue samples and collections that
+//     carry the @id of a Knowledge Graph instance (`kgId`, see server/KG_utils/kgContentToForm.js) are matched by that
+//     @id first, so a subject renamed in the draft is still the same entry as its Knowledge Graph copy.
 // With { prefer: 'kg' } the Knowledge Graph wins where it has a value (used when the person chooses "Knowledge Graph only").
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype
@@ -30,6 +32,21 @@ const MATCHED = {
   'subjectMetadata.tissueCollections': { list: 'samples', key: (e) => lc(e?.sampleID), counts: 'other' },
 }
 const NEVER_CHANGE = new Set(['datasetVersionId'])
+
+// The counterpart of entry `x` in the list `k`: the entry with the same kgId, else the entry with the same key unless
+// both have a kgId and the two differ (two Knowledge Graph instances are never the same entry).
+const counterpartFinder = (k, keyOf) => {
+  const byKey = new Map(k.map(e => [keyOf(e), e]))
+  const byKgId = new Map(k.filter(e => e?.kgId).map(e => [e.kgId, e]))
+  return (x) => {
+    if (x?.kgId && byKgId.has(x.kgId)) return byKgId.get(x.kgId)
+    const c = byKey.get(keyOf(x))
+    return c && (!c.kgId || !x?.kgId || c.kgId === x.kgId) ? c : undefined
+  }
+}
+// What already identifies the entries of a list: their keys and their kgIds
+const identities = (list, keyOf) => new Set(list.flatMap(e => [keyOf(e), e?.kgId].filter(Boolean)))
+const isKnown = (known, e, keyOf) => (e?.kgId && known.has(e.kgId)) || known.has(keyOf(e))
 
 export function mergeKgIntoForm(base, kg, { prefer = 'base' } = {}) {
   const added = { fields: 0, authors: 0, subjects: 0, contributors: 0, other: 0 }
@@ -60,21 +77,27 @@ export function mergeKgIntoForm(base, kg, { prefer = 'base' } = {}) {
     }
     if (Array.isArray(b) && Array.isArray(k)) {
       const keyOf = KEYED[path]
-      const seen = new Set(b.map(x => (keyOf ? keyOf(x) : JSON.stringify(x))))
-      const extra = k.filter(x => { const id = keyOf ? keyOf(x) : JSON.stringify(x); if (!id || seen.has(id)) return false; seen.add(id); return true })
+      if (!keyOf) {
+        const seen = new Set(b.map(x => JSON.stringify(x)))
+        const extra = k.filter(x => { const id = JSON.stringify(x); if (seen.has(id)) return false; seen.add(id); return true })
+        if (extra.length) count(path, extra.length)
+        return [...b, ...extra]
+      }
+      const known = identities(b, keyOf)
+      const extra = k.filter(x => { const id = keyOf(x); if (!id || isKnown(known, x, keyOf)) return false; known.add(id); if (x?.kgId) known.add(x.kgId); return true })
       if (extra.length) count(path, extra.length)
       const hook = MATCHED[path]
-      const kgBy = new Map(k.map(x => [keyOf ? keyOf(x) : '', x]))
-      if (prefer === 'kg' && keyOf) {
+      const counterpart = counterpartFinder(k, keyOf)
+      if (prefer === 'kg') {
         // the Knowledge Graph's entry replaces the form's entry for the same person / subject / ...
-        return [...b.map(x => kgBy.get(keyOf(x)) || x), ...extra]
+        return [...b.map(x => counterpart(x) || x), ...extra]
       }
       if (hook) {
         return [...b.map(x => {
-          const other = kgBy.get(keyOf(x))
+          const other = counterpart(x)
           if (!other) return x
-          const have = new Set((x[hook.list] || []).map(hook.key))
-          const more = (other[hook.list] || []).filter(m => { const id = hook.key(m); return id && !have.has(id) })
+          const have = identities(x[hook.list] || [], hook.key)
+          const more = (other[hook.list] || []).filter(m => { const id = hook.key(m); return id && !isKnown(have, m, hook.key) })
           if (!more.length) return x
           if (hook.counts === 'subjects') added.subjects += more.length; else added.other += more.length
           return { ...x, [hook.list]: [...(x[hook.list] || []), ...more] }
@@ -98,13 +121,15 @@ function relinkSamples(sm, kgSm) {
   if (!kgSm) return sm
   const lcid = (x) => lc(x?.subjectID)
   const all = (m) => [...(m?.subjects || []), ...(m?.subjectGroups || []).flatMap(g => g.subjects || [])]
-  const mine = new Map(all(sm).map(x => [lcid(x), x]))
+  const findMine = counterpartFinder(all(sm), lcid)
   const validIds = new Set(all(sm).map(x => x.id))
   const idMap = new Map()      // KG form's subject id -> { subject, states: Map(kg state id -> state id here) }
   for (const k of all(kgSm)) {
-    const m = mine.get(lcid(k))
+    const m = findMine(k)
     if (!m) continue
-    const states = new Map((k.states || []).map((st, i) => [st.id, (m.states || [])[i]?.id ?? (m.states || [])[0]?.id ?? null]))
+    // the same time point: the state with the same kgId, else the one at the same position
+    const stateHere = (st, i) => (st.kgId && (m.states || []).find(x => x.kgId === st.kgId)) || (m.states || [])[i] || (m.states || [])[0]
+    const states = new Map((k.states || []).map((st, i) => [st.id, stateHere(st, i)?.id ?? null]))
     idMap.set(k.id, { subject: m, states })
   }
   const fix = (e) => {

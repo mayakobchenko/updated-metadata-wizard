@@ -18,6 +18,7 @@ import { restoreWizardUrl } from './wizardUrl.js'
 import useCollabDraft, { INTERVAL_OPTIONS, intervalLabel } from './useCollabDraft.js'
 import { normalizeImportedJson } from './importNormalize.js'
 import { mergeKgIntoForm, describeAdded } from './kgMerge.js'
+import { applyWrittenIdentities } from './kgIdentity.js'
 import { renderDataDescriptor, downloadBlob } from './renderDescriptor'
 import { getFigures, useFigures, setFigures } from './figuresStore'
 
@@ -586,6 +587,13 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
           }
         }
         continue
+      }
+
+      // The form takes over the instances the entries were written to, also after a partial upload, so that a
+      // second submission writes to the same instances instead of creating new ones.
+      const writtenEntries = statusData.status === 'success' ? statusData.result?.writtenEntries : statusData.writtenEntries
+      if (writtenEntries?.length) {
+        handleInputChange({ subjectMetadata: applyWrittenIdentities(formDataRef.current.subjectMetadata, writtenEntries) })
       }
 
       if (statusData.status === 'success') {
