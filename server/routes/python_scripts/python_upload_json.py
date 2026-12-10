@@ -236,7 +236,13 @@ def find_common_organization(name, orgs):
 _writes = {"ok": 0, "failed": 0}
 
 
-def KG_patch(entry_id, attr, space=None):
+def KG_patch(entry_id, attr, space=None, create_attr=None):
+    """
+    PATCH `attr` onto the instance `entry_id` in `space` (default: the
+    dataset's collab space). On a 404 the instance is created with that id,
+    from `create_attr` when given (the full node, when `attr` leaves out
+    properties that only a new instance gets), else from `attr`.
+    """
     use_space = space or EXPECTED_SPACE
     try:
         payload = {**VOCAB, **attr}
@@ -254,8 +260,9 @@ def KG_patch(entry_id, attr, space=None):
         if resp.status_code == 404:
             print(f"DEBUG PATCH 404 — instance not found, trying POST",
                   file=sys.stderr)
+            create_payload = {**VOCAB, **create_attr} if create_attr is not None else payload
             resp = rq.post(url=url, headers=headers,
-                           data=json.dumps(payload, indent=4))
+                           data=json.dumps(create_payload, indent=4))
             print(
                 f"DEBUG POST (fallback) {url} → {resp.status_code}", file=sys.stderr)
 
@@ -1361,11 +1368,25 @@ def check_state_exists(lookup_label, state_type):
     return find_instance_by_label(lookup_label, state_type)
 
 
+def node_for_patch(node):
+    """
+    The node to PATCH onto an instance that already exists: `node` without
+    internalIdentifier. A PATCH replaces every property it is sent, and the
+    internalIdentifier of an existing instance may have been set by a curator
+    or another tool to something other than the lookup label the wizard
+    builds. A new instance still gets internalIdentifier from the wizard,
+    also when the PATCH finds the instance gone and creates it (pass the
+    full node to KG_patch as create_attr).
+    """
+    return {k: v for k, v in node.items() if k != "internalIdentifier"}
+
+
 def post_or_patch_by_label(local_uuid, node, lookup_label, type_name):
     """
     Generic check-then-create-or-update: looks for an existing instance of
-    `type_name` with a matching lookupLabel; patches it if found, creates a
-    new one (with `local_uuid`) if genuinely not found.
+    `type_name` with a matching lookupLabel; patches it if found (keeping its
+    internalIdentifier, see node_for_patch), creates a new one (with
+    `local_uuid`) if genuinely not found.
 
     Returns (final_uuid, result_dict). final_uuid is None if the existence
     check could not be confirmed (KGLookupError) — the caller MUST treat
@@ -1385,7 +1406,7 @@ def post_or_patch_by_label(local_uuid, node, lookup_label, type_name):
         }
     if existing_id:
         existing_uuid = existing_id.split("/")[-1]
-        result = KG_patch(existing_uuid, node)
+        result = KG_patch(existing_uuid, node_for_patch(node), create_attr=node)
         print(
             f"DEBUG updated existing {type_name} '{lookup_label}'", file=sys.stderr)
         return existing_uuid, result
@@ -1791,7 +1812,7 @@ if subject_metadata.get("subjectGroups"):
         if group_is_new:
             group_result = KG_post(group_uuid, group_node)
         else:
-            group_result = KG_patch(group_uuid, group_node)
+            group_result = KG_patch(group_uuid, node_for_patch(group_node), create_attr=group_node)
         results.append({"subjectGroup": group_result})
 
         specimen_list.append({"@id": KG_PREFIX + group_uuid})
@@ -2135,7 +2156,7 @@ for collection in subject_metadata.get("tissueCollections", []):
     if collection_is_new:
         coll_result = KG_post(collection_uuid, collection_node)
     else:
-        coll_result = KG_patch(collection_uuid, collection_node)
+        coll_result = KG_patch(collection_uuid, node_for_patch(collection_node), create_attr=collection_node)
     results.append({"tissueSampleCollection": coll_result})
 
     specimen_list.append({"@id": KG_PREFIX + collection_uuid})
