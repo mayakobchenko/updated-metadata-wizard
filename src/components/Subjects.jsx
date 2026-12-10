@@ -1470,9 +1470,11 @@ export default function Subjects({ form, onChange, data = {} }) {
     updateGroups([...groups.slice(0, gi + 1), copy, ...groups.slice(gi + 1)])
   }
 
+  // the group's own ages, categories, attributes... are computed from its subjects, so they follow a removal
+  // (and are empty again when the last subject is gone)
   const removeSubjectFromGroup  = (gi, si) =>
     updateGroups(groups.map((g, i) =>
-      i === gi ? { ...g, subjects: g.subjects.filter((_, j) => j !== si) } : g
+      i === gi ? recomputeGroupStateFromSubjects({ ...g, subjects: g.subjects.filter((_, j) => j !== si) }) : g
     ))
 
   const duplicateSubjectInGroup = (gi, si) =>
@@ -1927,7 +1929,7 @@ export default function Subjects({ form, onChange, data = {} }) {
   const removeSampleFromCollection  = (ci, si) => {
     const deletedId = tissueCollections[ci]?.samples?.[si]?.id
     const nextCollections = tissueCollections.map((c, i) =>
-      i === ci ? { ...c, samples: c.samples.filter((_, j) => j !== si) } : c)
+      i === ci ? recomputeCollectionStateFromSamples({ ...c, samples: c.samples.filter((_, j) => j !== si) }) : c)
     const { flatSubjects, grps } = stripSampleIdsFromSubjects(
       subjectsData, groups, deletedId ? [deletedId] : [])
     setTissueCollections(nextCollections)
