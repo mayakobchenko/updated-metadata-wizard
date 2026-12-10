@@ -265,6 +265,7 @@ async function runPythonScript(req, res) {
         error:  texts.user,
         detail: JSON.stringify(parsed.failures).slice(0, 1500),
         writtenEntries: parsed.writtenEntries || [],
+        deleted: parsed.deleted || [],
       })
       scheduleJobCleanup(jobId)
       await sendFailureNotification({ datasetTitle, datasetVersionId, userEmail, ticketId, ticketNumber, errorMessage: texts.curator, stderr })
@@ -295,7 +296,7 @@ async function getJobStatus(req, res) {
     return res.status(200).json({ status: 'success', result: job.result })
   }
   // status === 'error'
-  return res.status(200).json({ status: 'error', error: job.error, detail: job.detail || '', writtenEntries: job.writtenEntries || [] })
+  return res.status(200).json({ status: 'error', error: job.error, detail: job.detail || '', writtenEntries: job.writtenEntries || [], deleted: job.deleted || [] })
 }
 
 export default router

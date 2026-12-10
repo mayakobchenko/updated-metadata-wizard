@@ -9,7 +9,7 @@ import {
   ReloadOutlined,
   DownloadOutlined,
 } from '@ant-design/icons'
-import { describeUnlinked } from './kgIdentity.js'
+import { describeUnlinked, describeDeleted } from './kgIdentity.js'
 
 export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocxToZammad, downloadDocx, dataDescriptorEnabled, getTicketId, downloadJson, formData, getMissing, onGoToStep }) {
 
@@ -132,7 +132,8 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
         }
       } else if (kgResult.ok && !kgResult.data?.error) {
         kgSucceeded = true
-        setUnlinked(describeUnlinked(kgResult.data?.unlinked))
+        const gone = new Set((kgResult.data?.deleted || []).map(d => d.id))      // a deleted instance is not also listed as unlinked
+        setUnlinked([...describeDeleted(kgResult.data?.deleted, kgResult.data?.notDeleted), ...describeUnlinked((kgResult.data?.unlinked || []).filter(u => !gone.has(u.id)))])
       } else {
         kgErrorDetail = kgResult.data?.error || kgResult.data?.message || `Server error ${kgResult.status}`
       }
@@ -170,10 +171,10 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
       type="info"
       showIcon
       style={{ textAlign: 'left', marginTop: 12 }}
-      message={`${unlinked.length} entr${unlinked.length === 1 ? 'y was' : 'ies were'} unlinked`}
+      message={`${unlinked.length} change${unlinked.length === 1 ? '' : 's'} in the Knowledge Graph for what you removed`}
       description={
         <>
-          <div>These were removed in the form. They are still in the Knowledge Graph; your curator deletes them there if they should go.</div>
+          <div>These were removed in the form. What nothing else links to is deleted in the Knowledge Graph; the rest is kept and listed with the reason.</div>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{unlinked.map((line, i) => <li key={i}>{line}</li>)}</ul>
         </>
       }

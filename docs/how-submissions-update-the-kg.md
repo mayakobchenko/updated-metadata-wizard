@@ -24,7 +24,7 @@ The default choice, **"The Knowledge Graph first, plus what is only in the draft
 
 - **The KG wins where it has a value.** A curator may have corrected a title, a technique or a subject's age after the first submission; the draft or the Nettskjema answer does not overwrite that.
 - **What the KG does not have is kept.** Fields that are empty in the KG are filled from the draft or the Nettskjema answer (for example e-mail addresses and affiliations of people, which the KG does not hold in a form the wizard can read back).
-- **Lists of plain values** (techniques, data types, ...) are taken from the KG when the KG has any.
+- **Lists of plain values** (techniques, data types, experimental approaches, preparation designs, study targets, ...) are taken from the KG as a whole when the KG has any. The list of the draft is only used when the KG has none. A technique that is in the draft but not in the KG is therefore not kept; one that a curator added in the KG is.
 - **Entries** (authors, other contributors, subjects, states, groups, tissue samples, collections) are matched with their KG instance. An entry that is only in the draft stays in the form and is created in the KG at the next submission. An entry that is only in the KG is added to the form.
 - **The draft is updated.** When the KG changed anything in the form, the automatic saving writes the result to the draft in the Collab drive.
 
@@ -47,17 +47,27 @@ A KG `PATCH` replaces each property it is sent and leaves the properties it is n
 
 - **Dataset version:** full name, short name, home page, support channels, licence, accessibility and release date (with an embargo), data types, experimental approaches, techniques, preparation designs, study targets, copyright, related publications, other contributions, and the list of studied specimens.
 - **Dataset:** full name, short name, description, authors, custodian.
-- **Subjects, states, groups, samples, collections:** the properties of the form's entry. The `internalIdentifier` of an existing instance is not changed (a new instance gets the lookup label as `internalIdentifier`).
+- **Subjects, states, groups, samples, collections:** the properties of the form's entry. The `studiedState` of a subject lists its states in the form's order. The `internalIdentifier` of an existing instance is not changed (a new instance gets the lookup label as `internalIdentifier`).
 - **Persons, organisations, DOIs, ORCIDs:** found or created. An existing person is linked, not changed (an ORCID that the person lacks is added).
 
 A list property is replaced as a whole list. If a curator adds a technique in the KG and the form that is submitted does not contain it, it is removed. Opening the wizard with the KG first avoids this, because the form then already contains the technique.
 
-A state that the form no longer lists is unlinked from its subject, not deleted; the submission result lists what was unlinked. A curator deletes such instances in the KG.
+### What the person removed in the form is deleted in the KG
+
+The form remembers every KG instance it has held, loaded from the KG or written by a submission (`subjectMetadata.kgLoaded`, saved with the draft). When the person removes a subject, a time point, a group, a tissue sample or a collection that was in the KG, the wizard asks for confirmation and, at the next submission, **deletes that instance in the KG**: the subject with its time points, or just the time point.
+
+- **Only what the form once held and the person removed is deleted.** A specimen that a curator added in the KG and that the form never held (for example because a draft was loaded without the KG) is never deleted, even when the form does not list it.
+- **Removed entries do not come back.** They are not loaded again from the KG while they wait for the submission.
+- **Safeguards.** An instance is deleted only if it is a subject, tissue sample, group, collection or one of their states, in the dataset's collab space, was not written again in this submission, and no instance that stays still links to it (for example a tissue sample that is `descendedFrom` the time point, or the next time point of the subject). What something still links to is kept; the submission result lists it with the reason, and the next submission tries again.
+- **A removed time point is unlinked from its subject first, and then deleted.** The first time point of a subject is usually still referred to by the second one (`descendedFrom`), so it is kept and reported until that link is gone.
+- **The deletion cannot be undone** in the wizard. The confirmation says so; download the draft first if a copy is wanted.
+
+The submission result lists what was deleted, what was kept and why, and what was unlinked.
 
 ## Known limits
 
-- A specimen that was removed in the form and unlinked from the dataset version is loaded again the next time the KG is read, because the wizard reads every subject and tissue sample of the collab space.
-- A cleared field is not removed in the KG. A value that has to be removed is removed in the KG by a curator.
+- A **cleared field is not removed in the KG**: the wizard does not send empty values, so a title, description or list that is emptied in the form keeps its old value in the KG until a curator removes it there. The Knowledge Graph documentation says that instances can be changed by `PUT` or `PATCH`, but does not say how a `PATCH` removes a property, so the wizard does not guess.
+- Specimens removed before this feature existed (they are in the KG, not in the form and not in `kgLoaded`) are not deleted; a curator deletes them in the KG.
 - A draft carries the `kgId`s of the dataset it was made for. If it is imported into another dataset, those entries are refused at submission (they are in another collab space).
 - The properties the wizard does not read back from the KG are funding, CRediT roles, and the e-mail addresses and affiliations of persons.
 - The first state of a subject keeps the `descendedFrom` and `relativeTimeIndication` it had in the KG.

@@ -19,6 +19,9 @@ Behaviour, modelled on the KG v3 instances endpoint:
   GET  /instances/<uuid>/neighbors            what FAKE_KG_STATE["neighbors"] gives for it (empty otherwise)
   POST /instances/<uuid>?space=S              creates it (409 if the id exists)
   PATCH /instances/<uuid>?space=S             replaces the properties it is sent and keeps the others (404 if unknown)
+  DELETE /instances/<uuid>                    removes it (404 if unknown)
+  Neighbours: without FAKE_KG_STATE["neighbors"] entry the "inbound" list is computed from the stored instances: those
+  whose properties mention the uuid.
 """
 import atexit
 import json
@@ -113,7 +116,11 @@ def get(url=None, headers=None, timeout=None, **kwargs):
         size = int(query.get("size", 100))
         return Response(200, {"data": matches[start:start + size]})
     if sub == "neighbors":
-        return Response(200, {"data": _state["neighbors"].get(uuid, {"inbound": []})})
+        if uuid in _state["neighbors"]:
+            return Response(200, {"data": _state["neighbors"][uuid]})
+        inbound = [{"id": i["@id"].split("/")[-1], "types": i.get("@type") or []}
+                   for i in _instances.values() if i["@id"].split("/")[-1] != uuid and uuid in json.dumps(i)]
+        return Response(200, {"data": {"inbound": inbound}})
     inst = _instances.get(uuid)
     if inst is None:
         return Response(404, {"error": "not found"})
@@ -142,3 +149,11 @@ def patch(url=None, headers=None, data=None, timeout=None, **kwargs):
         return Response(404, {"error": "not found"})
     inst.update(body)
     return Response(200, {"data": inst})
+
+
+def delete(url=None, headers=None, timeout=None, **kwargs):
+    uuid, _, query = _parse(url)
+    _log({"method": "DELETE", "uuid": uuid, "space": query.get("space")})
+    if _instances.pop(uuid, None) is None:
+        return Response(404, {"error": "not found"})
+    return Response(200, {})

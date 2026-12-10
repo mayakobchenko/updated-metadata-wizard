@@ -470,3 +470,87 @@ test('an author that carries the kgId of its Person is that Person, whatever the
   const stale = runUpload({ form: form(KG + uuid(99)), instances: [person] })
   assert.equal(stale.ofType('Person').length, 2)                                            // the kgId is gone: looked up by name, created
 })
+
+// ── what the person removed in the form is deleted in the KG ─────────────────────────────────────────────────────
+const removedKg = (...items) => items.map(([n, label, kind]) => ({ kgId: KG + uuid(n), label, kind }))
+
+test('a time point the person removed is unlinked and deleted; the subject and its other time point stay', { skip: noPython }, () => {
+  const { byId, output, writes } = runUpload({
+    form: { subjectMetadata: { removedKg: removedKg([3, 's_state2', 'subject state']), subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 's_state1'], [3, 's_state2']), subjectID: 's',
+      states: [loadedState(2, 's_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 's', studiedState: [ref(2), ref(3)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 's_state1' }),
+      kgInstance(3, 'SubjectState', { lookupLabel: 's_state2', descendedFrom: ref(2) }),
+    ],
+  })
+  assert.ok(!byId[uuid(3)], 'the removed state is gone from the KG')
+  assert.ok(byId[uuid(1)] && byId[uuid(2)])
+  assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(2)])
+  assert.deepEqual(output.deleted, [{ id: KG + uuid(3), label: 's_state2', type: 'SubjectState' }])
+  assert.deepEqual(output.notDeleted, [])
+})
+
+test('a subject the person removed is deleted with its time points', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: { removedKg: removedKg([3, 'b', 'subject'], [4, 'b_state1', 'subject state']), subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'a_state1']), subjectID: 'a', states: [loadedState(2, 'a_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'a', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'a_state1' }),
+      kgInstance(3, 'Subject', { lookupLabel: 'b', studiedState: [ref(4)] }),
+      kgInstance(4, 'SubjectState', { lookupLabel: 'b_state1' }),
+    ],
+    dsvProps: { studiedSpecimen: [ref(1), ref(3)] },
+  })
+  assert.ok(!byId[uuid(3)] && !byId[uuid(4)], 'both are gone')
+  assert.deepEqual(specimensOf(byId), [KG + uuid(1)])
+  assert.deepEqual(output.deleted.map(d => d.label).sort(), ['b', 'b_state1'])
+  assert.equal(output.partial, false)
+})
+
+test('a specimen that was not removed by the person is never deleted, even when the form does not have it', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: { subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'a_state1']), subjectID: 'a', states: [loadedState(2, 'a_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'a', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'a_state1' }),
+      kgInstance(3, 'Subject', { lookupLabel: 'curator-added' }),
+    ],
+    dsvProps: { studiedSpecimen: [ref(1), ref(3)] },
+  })
+  assert.ok(byId[uuid(3)])
+  assert.deepEqual(output.deleted, [])
+})
+
+test('what something else still links to is kept, with the reason; what was written again is kept too', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: { removedKg: removedKg([3, 'b', 'subject'], [1, 'a', 'subject']), subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'a_state1']), subjectID: 'a', states: [loadedState(2, 'a_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'a', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'a_state1' }),
+      kgInstance(3, 'Subject', { lookupLabel: 'b' }),
+      kgInstance(4, 'TissueSample', { lookupLabel: 'ts-of-b', origin: ref(3) }),
+    ],
+    dsvProps: { studiedSpecimen: [ref(1), ref(3)] },
+  })
+  assert.ok(byId[uuid(3)] && byId[uuid(1)], 'both are still in the KG')
+  assert.deepEqual(output.deleted, [])
+  assert.deepEqual(output.notDeleted.map(d => [d.label, d.reason]).sort(), [
+    ['a', 'It was written again in this submission.'],
+    ['b', 'Still linked from: ts-of-b.'],
+  ])
+})
+
+test('an instance in another space or of another type is not deleted', { skip: noPython }, () => {
+  const { byId, output } = runUpload({
+    form: { subjectMetadata: { removedKg: removedKg([3, 'elsewhere', 'subject'], [4, 'a person', 'subject']), subjects: [{ id: 1, kgId: KG + uuid(1), loadedStates: loaded([2, 'a_state1']), subjectID: 'a', states: [loadedState(2, 'a_state1')] }] } },
+    instances: [
+      kgInstance(1, 'Subject', { lookupLabel: 'a', studiedState: [ref(2)] }),
+      kgInstance(2, 'SubjectState', { lookupLabel: 'a_state1' }),
+      { ...kgInstance(3, 'Subject', { lookupLabel: 'elsewhere' }), space: 'collab-d-other' },
+      kgInstance(4, 'Person', { givenName: 'Ann', familyName: 'Lee' }),
+    ],
+  })
+  assert.ok(byId[uuid(3)] && byId[uuid(4)])
+  assert.deepEqual(output.notDeleted.map(d => d.reason).sort(), ["It is in another space than this dataset's collab space.", 'It is not a subject, tissue sample or one of their states.'])
+})

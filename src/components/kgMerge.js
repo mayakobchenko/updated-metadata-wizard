@@ -13,6 +13,8 @@
 // gets the `kgId`, so from then on the draft tracks the instance and nothing is created twice. Local ids (`id`, the links
 // between a sample and its subject) always stay those of the form.
 
+import { removedKgEntries, trackKgIds, withoutKgIds } from './kgIdentity.js'
+
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype
 export const isEmpty = (v) => v == null || v === '' || v === false || (Array.isArray(v) && v.length === 0) || (isPlain(v) && Object.keys(v).length === 0)
 const lc = (s) => String(s ?? '').trim().toLowerCase()
@@ -152,8 +154,14 @@ export function mergeKgIntoForm(base, kg, { prefer = 'base' } = {}) {
     const counterpart = counterpartFinder(k, keyOf)
     return [...b.map(x => { const other = counterpart(x); return other ? walk(x, other, `${path}[]`) : x }), ...extra]
   }
+  if (kgFirst && kg?.subjectMetadata) {
+    // what the person removed from the form and the KG still has is deleted at the next submission: it does not come back
+    const removed = new Set(removedKgEntries(base?.subjectMetadata).map(e => e.kgId))
+    kg = { ...kg, subjectMetadata: withoutKgIds(kg.subjectMetadata, removed) }
+  }
   const data = walk(base || {}, kg || {}, '')
   if (data.subjectMetadata) data.subjectMetadata = relinkSamples(data.subjectMetadata, kg?.subjectMetadata)
+  if (kgFirst && data.subjectMetadata) data.subjectMetadata = trackKgIds(data.subjectMetadata)
   const total = added.fields + added.authors + added.subjects + added.contributors + added.other + added.updated
   return { data, added, changed: total > 0 }
 }
