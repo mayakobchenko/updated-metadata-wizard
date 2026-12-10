@@ -2460,6 +2460,109 @@ if specimen_list:
             unlinked_report.extend(specimens_unlinked_from_dsv(before_specimens, set(links)))
         print(f"DEBUG attached {len(links)} specimen to DatasetVersion ({len(kept)} kept)", file=sys.stderr)
 
+# ── 7. delete what the person removed in the form ────────────────────────────
+# The form remembers the KG instances it has held (kgLoaded) and sends those it no longer holds as
+# subjectMetadata.removedKg: [{kgId, label, kind}]. Only these are deleted, never anything the form did not hold.
+# An instance is deleted when it is a specimen or a specimen state of this dataset's collab space, was not written in
+# this submission, and nothing that is not itself being deleted still links to it. Instances that something still links
+# to are kept and reported with the reason. Referrers are asked for again (the KG updates its neighbours a moment
+# after a write), so a link that this submission has just removed does not block the deletion.
+
+SPECIMEN_TYPES = {f"{T}{name}" for name in (
+    "Subject", "SubjectState", "SubjectGroup", "SubjectGroupState",
+    "TissueSample", "TissueSampleState", "TissueSampleCollection", "TissueSampleCollectionState")}
+deleted_report = []
+not_deleted_report = []
+
+
+def inbound_referrers(instance_uuid):
+    """The uuids of the instances that link to this one (the KG's neighbours)."""
+    headers = {"accept": "*/*", "Authorization": "Bearer " + personal_token}
+    resp = kg_get_with_retry(f"{KG_API}{instance_uuid}/neighbors?stage=IN_PROGRESS", headers, not_found_ok=True)
+    if resp.status_code == 404:
+        return []
+    return [item["id"].split("/")[-1] for item in (resp.json().get("data", {}).get("inbound") or []) if item.get("id")]
+
+
+def still_links_to(referrer_uuid, target_uuid):
+    try:
+        payload = get_instance(referrer_uuid)
+    except KGLookupError:
+        return True          # cannot tell: do not delete
+    return payload is not None and target_uuid in json.dumps(payload)
+
+
+def delete_removed_instances(removed):
+    written_now = {u for entry in written_entries
+                   for u in [uuid_of(entry.get("kgId", ""))] + [uuid_of(st.get("kgId", "")) for st in entry.get("states", [])]}
+    pending = {}
+    for item in removed:
+        kg_id = (item or {}).get("kgId")
+        if not (isinstance(kg_id, str) and kg_id.startswith(KG_PREFIX)):
+            continue
+        u = uuid_of(kg_id)
+        label = (item.get("label") or "")
+        if u in written_now:
+            not_deleted_report.append({"id": kg_id, "label": label, "type": item.get("kind", ""),
+                                       "reason": "It was written again in this submission."})
+        else:
+            pending[u] = {"id": kg_id, "label": label, "type": item.get("kind", "")}
+    gone = set()
+    blockers = {}
+    progress = True
+    while pending and progress:
+        progress = False
+        for u in list(pending):
+            info = pending[u]
+            try:
+                inst = get_instance(u)
+                if inst is None:
+                    deleted_report.append({**info, "note": "was already gone"})
+                    gone.add(u); del pending[u]; progress = True
+                    continue
+                types = set(as_list(inst.get("@type")))
+                if not types & SPECIMEN_TYPES:
+                    not_deleted_report.append({**info, "reason": "It is not a subject, tissue sample or one of their states."})
+                    del pending[u]; continue
+                space = inst.get(_META_SPACE)
+                if space != dsv_space:
+                    not_deleted_report.append({**info, "reason": "It is in another space than this dataset's collab space."})
+                    del pending[u]; continue
+                info["type"] = next(iter(types & SPECIMEN_TYPES)).split("/")[-1]
+                found = [r for r in inbound_referrers(u) if r not in gone and r != u and still_links_to(r, u)]
+                if found:
+                    blockers[u] = found
+                    continue
+                headers = {"accept": "*/*", "Authorization": "Bearer " + personal_token}
+                resp = rq.delete(url=f"{KG_API}{u}", headers=headers)
+                print(f"DEBUG DELETE {u} → {resp.status_code}", file=sys.stderr)
+                if resp.ok or resp.status_code == 404:
+                    deleted_report.append(info)
+                    gone.add(u); del pending[u]; progress = True
+                else:
+                    _writes["failed"] += 1
+                    not_deleted_report.append({**info, "reason": f"The KG answered {resp.status_code} when it was asked to delete it."})
+                    del pending[u]
+            except KGLookupError as e:
+                not_deleted_report.append({**info, "reason": "The KG could not be asked: " + str(e)[:120]})
+                del pending[u]
+    for u, info in pending.items():
+        names = []
+        for r in blockers.get(u, []):
+            try:
+                inst = get_instance(r) or {}
+            except KGLookupError:
+                inst = {}
+            names.append(inst.get(V + "lookupLabel") or r)
+        not_deleted_report.append({**info, "reason": "Still linked from: " + ", ".join(names or ["another instance"]) + "."})
+
+
+removed_kg = (data.get("subjectMetadata") or {}).get("removedKg") or []
+if removed_kg:
+    delete_removed_instances(removed_kg)
+    print(f"DEBUG deleted {len(deleted_report)}, kept {len(not_deleted_report)} of {len(removed_kg)} removed instances",
+          file=sys.stderr)
+
 # ── done ──────────────────────────────────────────────────────────────────────
 
 # ── report incomplete uploads ─────────────────────────────────────────────────
@@ -2495,6 +2598,8 @@ if failures:
           file=sys.stderr)
 print(json.dumps({"results": results,
                   "unlinked": unlinked_report,
+                  "deleted": deleted_report,
+                  "notDeleted": not_deleted_report,
                   "writtenEntries": written_entries,
                   "partial": bool(failures),
                   "failures": failures,

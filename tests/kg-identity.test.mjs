@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { withoutKgIdentity, hasKgEntries, removalWarning, describeUnlinked, applyWrittenIdentities } from '../src/components/kgIdentity.js'
+import { withoutKgIdentity, hasKgEntries, removalWarning, describeUnlinked, applyWrittenIdentities, collectKgEntries, trackKgIds, removedKgEntries, withoutKgIds, applyDeleted, describeDeleted } from '../src/components/kgIdentity.js'
 
 const K = (n) => `https://kg.ebrains.eu/api/instances/${n}`
 const loadedGroup = {
@@ -29,13 +29,12 @@ test('an entry counts as loaded when it, a state or a member has a kgId', () => 
   assert.equal(hasKgEntries(undefined), false)
 })
 
-test('the removal warning says the entry stays in the KG and the curator deletes it there', () => {
+test('the removal warning says the entry is deleted in the KG when the form is submitted', () => {
   const state = removalWarning('time point', 'subject')
   assert.equal(state.title, 'Remove this time point of the subject?')
-  assert.match(state.content, /unlinked from the subject/)
-  assert.match(state.content, /stays in the Knowledge Graph/)
-  assert.match(state.content, /curator/)
-  assert.match(removalWarning('subject').content, /no longer linked to this dataset/)
+  assert.match(state.content, /unlinked from the subject and deleted in the Knowledge Graph/)
+  assert.match(state.content, /cannot be undone/)
+  assert.match(removalWarning('subject').content, /deleted in the Knowledge Graph \(together with its time points\)/)
   assert.match(removalWarning('group').content, /^This group \(or subjects in it\) was loaded/)
 })
 
@@ -88,4 +87,44 @@ test('applyWrittenIdentities: without written entries the form is returned as it
   const form = { subjects: [{ id: 1 }] }
   assert.equal(applyWrittenIdentities(form, []), form)
   assert.equal(applyWrittenIdentities(form, undefined), form)
+})
+
+
+// ── what the person removed is remembered, and only that is deleted ──────────────────────────────────────────────
+const sm = () => ({
+  subjects: [{ id: 1, kgId: K('s1'), subjectID: 'sub-1', states: [{ id: 11, kgId: K('t1'), lookupLabel: 'sub-1_state1' }, { id: 12, kgId: K('t2'), lookupLabel: 'sub-1_state2' }] },
+             { id: 2, kgId: K('s2'), subjectID: 'sub-2', states: [{ id: 21, kgId: K('t3') }] }],
+  tissueSamples: [{ id: 3, kgId: K('x1'), sampleID: 'ts-1', states: [] }],
+})
+
+test('every KG instance the form holds is collected: entries, members and states', () => {
+  assert.deepEqual(collectKgEntries(sm()).map(e => e.kgId), [K('s1'), K('t1'), K('t2'), K('s2'), K('t3'), K('x1')])
+})
+
+test('a removed subject, state or sample is what kgLoaded has and the form no longer holds; what the form never held is not', () => {
+  const tracked = trackKgIds(sm())
+  assert.equal(tracked.kgLoaded.length, 6)
+  assert.deepEqual(removedKgEntries(tracked), [])
+  const after = { ...tracked, subjects: [{ ...tracked.subjects[0], states: [tracked.subjects[0].states[0]] }], tissueSamples: [] }   // state 2, subject 2 and sample 1 removed
+  assert.deepEqual(removedKgEntries(after).map(e => e.kgId).sort(), [K('s2'), K('t2'), K('t3'), K('x1')].sort())
+  assert.deepEqual(removedKgEntries({ subjects: [{ id: 9, kgId: K('only-in-the-draft'), states: [] }] }), [])         // never tracked: never deleted
+})
+
+test('what was removed does not come back from the KG, and what the KG deleted is forgotten', () => {
+  const kgSide = sm()
+  const out = withoutKgIds(kgSide, new Set([K('s2'), K('t2'), K('x1')]))
+  assert.deepEqual(out.subjects.map(s => s.subjectID), ['sub-1'])
+  assert.deepEqual(out.subjects[0].states.map(s => s.kgId), [K('t1')])
+  assert.deepEqual(out.tissueSamples, [])
+  const tracked = trackKgIds(sm())
+  const left = applyDeleted(tracked, [{ id: K('s2') }, { id: K('x1') }])
+  assert.equal(left.kgLoaded.some(e => e.kgId === K('s2')), false)
+  assert.equal(left.kgLoaded.length, 4)
+})
+
+test('the deleted and the kept instances of an upload become one line each', () => {
+  assert.deepEqual(describeDeleted([{ type: 'SubjectState', id: K('t2'), label: 's_state2' }], [{ type: 'Subject', id: K('s2'), label: 'sub-2', reason: 'Still linked from: x.' }]), [
+    's_state2 (SubjectState): deleted in the Knowledge Graph',
+    'sub-2 (Subject): not deleted. Still linked from: x.',
+  ])
 })

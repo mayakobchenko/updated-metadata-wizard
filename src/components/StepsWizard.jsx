@@ -18,6 +18,7 @@ import { restoreWizardUrl } from './wizardUrl.js'
 import useCollabDraft, { INTERVAL_OPTIONS, intervalLabel } from './useCollabDraft.js'
 import { normalizeImportedJson } from './importNormalize.js'
 import { mergeKgIntoForm, describeAdded } from './kgMerge.js'
+import { removedKgEntries, applyDeleted } from './kgIdentity.js'
 import { applyWrittenIdentities } from './kgIdentity.js'
 import { renderDataDescriptor, downloadBlob } from './renderDescriptor'
 import { getFigures, useFigures, setFigures } from './figuresStore'
@@ -545,6 +546,9 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
 
   const savePythonKG = async (ticketId) => {
     const payload  = await mapDataset1OptionsToIds(formDataRef.current)
+    // what the person removed from the form and the KG still has: the upload deletes it there
+    const removedKg = removedKgEntries(formDataRef.current.subjectMetadata)
+    if (removedKg.length) payload.subjectMetadata = { ...(payload.subjectMetadata || {}), removedKg }
     const startRes = await fetch(`api/python/runpython${ticketId ? `?ticketId=${encodeURIComponent(ticketId)}&ticketNumber=${encodeURIComponent(skjemaInfo?.ticketNumber || '')}` : ''}`, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -592,8 +596,10 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
       // The form takes over the instances the entries were written to, also after a partial upload, so that a
       // second submission writes to the same instances instead of creating new ones.
       const writtenEntries = statusData.status === 'success' ? statusData.result?.writtenEntries : statusData.writtenEntries
-      if (writtenEntries?.length) {
-        handleInputChange({ subjectMetadata: applyWrittenIdentities(formDataRef.current.subjectMetadata, writtenEntries) })
+      const deleted = statusData.status === 'success' ? statusData.result?.deleted : statusData.deleted
+      if (writtenEntries?.length || deleted?.length) {
+        const written = applyWrittenIdentities(formDataRef.current.subjectMetadata, writtenEntries)
+        handleInputChange({ subjectMetadata: applyDeleted(written, deleted) })      // deleted in the KG: no longer remembered
       }
 
       if (statusData.status === 'success') {

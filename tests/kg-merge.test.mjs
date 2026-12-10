@@ -225,3 +225,16 @@ test('kg first: entries only the draft has stay, entries only the KG has are add
   assert.equal(twice.changed, false)
   assert.equal(twice.data.subjectMetadata.subjects.length, 2)
 })
+
+
+test('kg first: an entry the person removed (and the KG still has) does not come back, with its states', () => {
+  const kgData = { subjectMetadata: { subjects: [
+    { id: 1, kgId: U1, subjectID: 'sub-1', states: [{ id: 2, kgId: 'st1' }, { id: 3, kgId: 'st2' }] },
+    { id: 4, kgId: U2, subjectID: 'sub-2', states: [{ id: 5, kgId: 'st3' }] }] } }
+  const loaded = kgFirst({}, kgData).data.subjectMetadata
+  assert.equal(loaded.kgLoaded.length, 5)                        // the form remembers what it holds from the KG
+  const edited = { ...loaded, subjects: [{ ...loaded.subjects[0], states: [loaded.subjects[0].states[0]] }] }     // sub-2 and the 2nd time point removed
+  const again = kgFirst({ subjectMetadata: edited }, kgData).data.subjectMetadata
+  assert.deepEqual(again.subjects.map(s => s.subjectID), ['sub-1'])
+  assert.deepEqual(again.subjects[0].states.map(s => s.kgId), ['st1'])
+})
