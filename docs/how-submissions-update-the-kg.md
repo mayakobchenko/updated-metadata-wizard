@@ -28,7 +28,7 @@ The default choice, **"The Knowledge Graph first, plus what is only in the draft
 - **Entries** (authors, other contributors, subjects, states, groups, tissue samples, collections) are matched with their KG instance. An entry that is only in the draft stays in the form and is created in the KG at the next submission. An entry that is only in the KG is added to the form.
 - **The draft is updated.** When the KG changed anything in the form, the automatic saving writes the result to the draft in the Collab drive.
 
-The other two choices are *the draft only* (you see what it contains first) and *the Knowledge Graph only*.
+The other choices are *the draft only* (you see what it contains first) and, only when no draft exists yet, *the Knowledge Graph*. When a draft exists, the Knowledge Graph is never loaded without it, so that what is only in the draft (information that is not in the KG) is not lost.
 
 ## How entries are tracked: the KG id
 

@@ -815,7 +815,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
           if (collab.paused) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Nothing is saved yet. Automatic saving in the Collab drive starts after you choose the dataset in the box above. You can click Download draft meanwhile.</> }
           else if (collab.remote?.problem) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Could not check the Collab drive for an earlier draft yet ({collab.remote.problem}). Trying again; automatic saving waits until this works. You can click Download draft meanwhile.</> }
           else if (collab.status === 'error') { icon = <WarningFilled style={{ color: '#cf1322' }} />; text = <span style={{ color: '#cf1322' }}>Not saved in the Collab drive: {collab.error} Your answers are still in this page; click Download draft to be safe.</span> }
-          else if (collab.pending) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Automatic saving is paused: a saved draft already exists in the Collab drive (see below).</> }
+          else if (collab.pending) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Automatic saving is paused until you decide what to do with the draft that is already saved in the Collab drive (see below).</> }
           else if (collab.status === 'saving') { icon = <LoadingOutlined />; text = <>Saving in the Collab drive…</> }
           else if (collab.unsaved) { icon = <LoadingOutlined />; text = <>Changes not saved yet. They will be saved automatically within {every}.</> }
           else if (collab.savedAt) { icon = <CheckCircleFilled style={{ color: '#52c41a' }} />; text = <>All changes are saved in the Collab drive (last saved {collab.savedAt.toLocaleTimeString()}, with figures and tables).</> }
@@ -928,9 +928,13 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
         <Alert type="warning" showIcon style={{ margin: '4px 16px' }}
           message="A draft is already saved in the Collab drive of this dataset"
           description={<>
-            It was saved {collab.remote?.mtime ? new Date(collab.remote.mtime).toLocaleString() : 'earlier'}. Automatic saving is paused so that it is not overwritten by an empty form.{' '}
+            It was saved {collab.remote?.mtime ? new Date(collab.remote.mtime).toLocaleString() : 'earlier'}. Automatic saving is paused so that it is not overwritten by what is in the form now. Choose one:
+            <ul style={{ margin: '6px 0', paddingLeft: 18 }}>
+              <li><b>Load the saved draft</b>: continue from the draft (to also take the Knowledge Graph content, use Load from Knowledge Graph and choose both).</li>
+              <li><b>Replace the saved draft with this form</b>: keep what is in the form now (empty, or loaded from the Knowledge Graph) and save it over the draft.</li>
+            </ul>
             <Button size="small" type="primary" onClick={loadFromCollab}>Load the saved draft</Button>{' '}
-            <Button size="small" onClick={() => collab.resolve()} title="Keep working here; the saved draft will be replaced by what you enter">Start fresh and replace it</Button>
+            <Button size="small" onClick={() => collab.resolve()} title="Keep working here; the saved draft will be replaced by what is in the form">Replace the saved draft with this form</Button>
           </>} />
       )}
 
@@ -975,7 +979,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
           <Radio.Group value={sourceChoice} onChange={(e) => setSourceChoice(e.target.value)} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {draftExists && kgHasContent && <Radio value="both"><b>The Knowledge Graph first, plus what is only in the draft</b> (recommended): everything that is in the Knowledge Graph is loaded and wins where it has a value, because a curator may have corrected it. What only the draft or the Nettskjema answer has is added. Entries are matched by their Knowledge Graph id, so nothing is created twice. The draft in the Collab drive is updated to match.</Radio>}
             {draftExists && <Radio value="draft">The draft of the Collab drive only (you see what it contains first)</Radio>}
-            {kgHasContent && <Radio value="kg">The Knowledge Graph only{draftExists ? ' (the saved draft stays in the Collab drive; automatic saving stays paused until you decide about it)' : ''}</Radio>}
+            {kgHasContent && !draftExists && <Radio value="kg">The Knowledge Graph</Radio>}
           </Radio.Group>
         ) : kg.status !== 'loading' && kg.status !== 'idle' ? (
           <Text type="secondary" style={{ fontSize: 13 }}>There is nothing to load yet. Fill in the form as usual.</Text>
