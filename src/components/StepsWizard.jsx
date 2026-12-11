@@ -997,6 +997,12 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
             saveJsonToDrive={saveJsonToDrive}
             saveJsonToZammad={saveJsonToZammad}
             sendDescriptor={sendDescriptor}
+            saveDraftNow={async () => {
+              if (!(collab.available && collab.enabled && !collab.paused && !collab.pending)) return false
+              await new Promise(r => setTimeout(r, 100))      // let the form state that the upload just updated settle
+              return collab.saveNow()
+            }}
+            driveLink={collab.remote?.libraryId && DATASET_VERSION_ID.test(currentDsv) ? `https://drive.ebrains.eu/library/${collab.remote.libraryId}/d-${currentDsv}/` : ''}
             downloadDocx={downloadDocx}
             dataDescriptorEnabled={DATA_DESCRIPTOR_ENABLED}
             getTicketId={getTicketId}

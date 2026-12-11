@@ -156,10 +156,10 @@ export async function draftInfo(ebrainsToken, datasetVersionId) {
     throw e
   }
   const res = await authed(`${BASE}/api2/repos/${lib.id}/file/detail/?p=${encodeURIComponent('/' + DRAFT_FILE)}`, driveToken)
-  if (res.status === 404) return { exists: false, library: true }
+  if (res.status === 404) return { exists: false, library: true, libraryId: lib.id }
   if (!res.ok) throw new DriveError('DRIVE_ERROR', `The Collab drive answered ${res.status} when looking for the draft.`)
   const d = await res.json().catch(() => ({}))
-  return { exists: true, library: true, mtime: d.mtime ? new Date(d.mtime * 1000).toISOString() : null, size: d.size ?? null }
+  return { exists: true, library: true, libraryId: lib.id, mtime: d.mtime ? new Date(d.mtime * 1000).toISOString() : null, size: d.size ?? null }
 }
 
 export async function loadDraft(ebrainsToken, datasetVersionId) {
