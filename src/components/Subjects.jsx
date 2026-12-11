@@ -1819,9 +1819,8 @@ export default function Subjects({ form, onChange, data = {} }) {
   const addCollection       = ()          => updateCollections([...tissueCollections, newTissueSampleCollection()])
   const removeCollection    = (ci)        => {
     const deletedIds = (tissueCollections[ci]?.samples || []).map(s => s.id)
-    // the form always shows at least one collection: removing the last one leaves a new, empty one
     const rest = tissueCollections.filter((_, i) => i !== ci)
-    const nextCollections = rest.length ? rest : [newTissueSampleCollection()]
+    const nextCollections = rest   // removing the last one leaves none; "Add new collection" makes a new one
     const { flatSubjects, grps } = stripSampleIdsFromSubjects(
       subjectsData, groups, deletedIds)
     setTissueCollections(nextCollections)
@@ -2515,7 +2514,6 @@ export default function Subjects({ form, onChange, data = {} }) {
                       </Button>
                       <Button size="small" type="text" danger
                         onClick={() => confirmRemoval(tissueCollections[ci], removalWarning('collection'), () => removeCollection(ci))}
-                        disabled={tissueCollections.length === 1 && !collection.kgId && !collection.collectionID}
                       >
                         Remove collection
                       </Button>

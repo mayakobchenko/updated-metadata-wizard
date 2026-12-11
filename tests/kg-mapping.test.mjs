@@ -6,10 +6,7 @@ const src = fs.readFileSync(new URL('../server/routes/python_scripts/python_uplo
 for (const key of ['description', 'author', 'custodian']) {
   test(`${key}: set on the Dataset, not on the DatasetVersion`, () => {
     assert.match(src, new RegExp(`dataset_attributes\\["${key}"\\]\\s*=`))
-    // only a DatasetVersion that already lists its own authors/custodian is kept in step; never created
-    const onDsv = new RegExp(`dsv_attributes\\["${key}"\\]\\s*=`)
-    if (key === 'description') assert.doesNotMatch(src, onDsv)
-    else assert.match(src, new RegExp(`_dsv_now\\.get\\(V \\+ "${key}"\\)`))
+    assert.doesNotMatch(src, new RegExp(`dsv_attributes\\["${key}"\\]\\s*=`))
   })
 }
 test('title and short title stay on both', () => {

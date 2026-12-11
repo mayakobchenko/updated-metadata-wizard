@@ -18,7 +18,6 @@ import { restoreWizardUrl } from './wizardUrl.js'
 import useCollabDraft, { INTERVAL_OPTIONS, intervalLabel } from './useCollabDraft.js'
 import { normalizeImportedJson } from './importNormalize.js'
 import { mergeKgIntoForm } from './kgMerge.js'
-import { generateDescriptorPdf } from './descriptorPdf.js'
 import { removedKgEntries, applyDeleted } from './kgIdentity.js'
 import { withoutBlankSpecimens } from './requiredFields.js'
 import { applyWrittenIdentities } from './kgIdentity.js'
@@ -499,17 +498,12 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     return btoa(bin)
   }
 
-  // Sent with Submit: the Word data descriptor and a PDF of it go to the top folder of the Collab drive and to the
+  // Sent with Submit: the Word data descriptor goes to the top folder of the Collab drive and to the
   // ticket. Returns { status: 'sent' | 'skipped' | 'error', drive, ticket, reason }; it never throws.
   const sendDescriptor = async (ticketId) => {
     let docx
     try { docx = await buildDocx() } catch (e) { return { status: e.incomplete ? 'skipped' : 'error', reason: e.message } }
     const fd = formDataRef.current || {}
-    let pdfBase64 = null, pdfNote = ''
-    try {
-      const dd = fd.dataDescriptor || {}
-      pdfBase64 = await blobToBase64(generateDescriptorPdf({ dd: { ...dd, title: fd.dataset1?.dataTitle || dd.title }, figures: getFigures(), fullData: fd }))
-    } catch (e) { console.warn('PDF of the data descriptor failed:', e); pdfNote = 'The PDF could not be made, only the Word file was sent.' }
     const docxBase64 = await blobToBase64(docx.blob)
     const dsv = String(fd.datasetVersionId || skjemaInfo?.datasetVersionId || '').toLowerCase()
     const problems = []
@@ -517,7 +511,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     if (collab.available && DATASET_VERSION_ID.test(dsv)) {
       try {
         const r = await fetch('/api/drive/descriptor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-          body: JSON.stringify({ datasetVersionId: dsv, docxBase64, pdfBase64 }) })
+          body: JSON.stringify({ datasetVersionId: dsv, docxBase64 }) })
         const body = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(body.error || `The server answered ${r.status}.`)
         drive = true
@@ -526,13 +520,12 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     if (ticketId) {
       try {
         const r = await fetch('/api/zammad/save-docx', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ticketId, docxBase64, pdfBase64, datasetTitle: fd.dataset1?.dataTitle || 'dataset' }) })
+          body: JSON.stringify({ ticketId, docxBase64, datasetTitle: fd.dataset1?.dataTitle || 'dataset' }) })
         const body = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(body.error || `The server answered ${r.status}.`)
         ticket = true
       } catch (e) { problems.push(`Not attached to the ticket: ${e.message}`) }
     }       // no ticket (the page was opened with a dataset link only): nothing to attach to, and not a problem
-    if (pdfNote) problems.push(pdfNote)
     return { status: drive || ticket ? 'sent' : 'error', drive, ticket, reason: problems.join(' ') }
   }
 
