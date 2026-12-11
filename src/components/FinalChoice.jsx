@@ -17,7 +17,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
   const [missing, setMissing] = useState([])
 
 
-  // ── the data descriptor (Word and PDF) goes to the Collab drive and to the ticket together with the metadata ──
+  // ── the data descriptor (Word) goes to the Collab drive and to the ticket together with the metadata ──
   const [draftInDrive, setDraftInDrive] = useState(false)
   const [dd, setDd] = useState(null)   // null | { status: 'sent' | 'skipped' | 'error', drive, ticket, reason }
   const [ddError, setDdError] = useState('')
@@ -96,7 +96,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
       }
     }
 
-    // ── data descriptor: Word and PDF to the Collab drive and the ticket; runs while the upload below runs ──
+    // ── data descriptor: Word to the Collab drive and the ticket; runs while the upload below runs ──
     setDd(null); setDdError('')
     const ddPromise = dataDescriptorEnabled && sendDescriptor
       ? sendDescriptor(ticketId).catch((e) => ({ status: 'error', reason: e.message || 'The data descriptor could not be sent.' }))
@@ -263,7 +263,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
             title="Submission successful!"
             subTitle={<>
               Your metadata was submitted to the EBRAINS Knowledge Graph{draftInDrive ? ' and the draft (JSON) was saved in the Collab drive' : ''}.
-              {dd?.status === 'sent' ? ' The data descriptor (Word and PDF) was sent too.' : ''}
+              {dd?.status === 'sent' ? ' The data descriptor (Word) was sent too.' : ''}
               {draftInDrive && driveLink && <><br /><a href={driveLink} target="_blank" rel="noreferrer">Open the Collab drive</a></>}
             </>}
             extra={[

@@ -64,7 +64,7 @@ The submission result lists what was deleted, what was kept and why, and what wa
 
 ## What *Submit* also does with the data descriptor
 
-When the Data Descriptor step is complete (summary, methods, usage notes and authors), *Submit* also makes the Word file and a PDF of it. Both go to the top folder of the dataset's Collab drive (`data_descriptor_wizard_form.docx` and `data_descriptor_wizard_form.pdf`, replaced at every submission; the name differs from `data_descriptor.docx`, so a descriptor that a user or curator uploads is never overwritten) and are attached to the ticket. If the descriptor is not complete, the submission result says that it was not sent. The PDF is a plain rendition of the same text (headings, paragraphs, lists, tables, figures with captions), not a copy of the Word layout.
+When the Data Descriptor step is complete (summary, methods, usage notes and authors), *Submit* also makes the Word file. It goes to the top folder of the dataset's Collab drive (`data_descriptor_wizard_form.docx`, replaced at every submission; the name differs from `data_descriptor.docx`, so a descriptor that a user or curator uploads is never overwritten) and is attached to the ticket. If the descriptor is not complete, the submission result says that it was not sent.
 
 ## Known limits
 
