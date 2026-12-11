@@ -107,7 +107,7 @@ const ValueUnitField = ({ value, unit, onValueChange, onUnitChange, units, value
       style={{ width: '60%', minWidth: 0 }}
       disabled={disabled}
     >
-      {units.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+      {units.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
     </Select>
   </div>
 )
@@ -385,7 +385,7 @@ const SubjectRow = ({
             onChange={(v) => onRowChange(index, 'bioSex', v ?? '')}
             placeholder="sex"
           >
-            {biosex.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            {biosex.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
           </Select>
         </Form.Item>
 
@@ -401,7 +401,7 @@ const SubjectRow = ({
             onChange={(v) => onRowChange(index, { species: v ?? '', strain: '' })}
             placeholder="species"
           >
-            {species.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            {species.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
           </Select>
         </Form.Item>
 
@@ -416,7 +416,7 @@ const SubjectRow = ({
             }
             disabled={!field.species || filteredStrain.length === 0}
           >
-            {filteredStrain.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            {filteredStrain.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
           </Select>
         </Form.Item>
 
@@ -426,7 +426,7 @@ const SubjectRow = ({
             onChange={(v) => onRowChange(index, 'handedness', v ?? '')}
             placeholder="handedness"
           >
-            {handedness.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            {handedness.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
           </Select>
         </Form.Item>
 
@@ -504,7 +504,7 @@ const SubjectRow = ({
                   onChange={(v) => onStateChange(index, si, 'ageCategory', v ?? '')}
                   placeholder="age category"
                 >
-                  {agecategory.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                  {agecategory.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                 </Select>
               </Form.Item>
 
@@ -548,10 +548,10 @@ const SubjectRow = ({
                   }}
                 >
                   <Select.OptGroup label="Disease">
-                    {diseaseData.map(o => <Option key={o.identifier} value={o.identifier} label={o.name}>{o.name}</Option>)}
+                    {diseaseData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>{o.name}</Option>)}
                   </Select.OptGroup>
                   <Select.OptGroup label="Disease Model">
-                    {diseaseModelData.map(o => <Option key={o.identifier} value={o.identifier} label={o.name}>{o.name}</Option>)}
+                    {diseaseModelData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>{o.name}</Option>)}
                   </Select.OptGroup>
                 </Select>
               </Form.Item>
@@ -568,7 +568,7 @@ const SubjectRow = ({
                   onChange={(v) => onStateChange(index, si, 'subjectAttribute', v)}
                   placeholder="attribute"
                 >
-                  {subjectAttributeData.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                  {subjectAttributeData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                 </Select>
               </Form.Item>
 
@@ -711,7 +711,7 @@ const TissueSampleRow = ({
                   placeholder="species"
                   disabled={isPrefilled}
                 >
-                  {species.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                  {species.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                 </Select>
               </Form.Item>
 
@@ -726,7 +726,7 @@ const TissueSampleRow = ({
                   }
                   disabled={isPrefilled || !field.species || filteredStrain.length === 0}
                 >
-                  {filteredStrain.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                  {filteredStrain.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                 </Select>
               </Form.Item>
 
@@ -737,7 +737,7 @@ const TissueSampleRow = ({
                   placeholder="sex"
                   disabled={isPrefilled}
                 >
-                  {biosex.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                  {biosex.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                 </Select>
               </Form.Item>
             </>
@@ -760,7 +760,7 @@ const TissueSampleRow = ({
             onChange={(v) => onRowChange(index, 'type', v ?? '')}
             placeholder="sample type"
           >
-            {tissueSampleTypeData.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            {tissueSampleTypeData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
           </Select>
         </Form.Item>
 
@@ -770,7 +770,7 @@ const TissueSampleRow = ({
             onChange={(v) => onRowChange(index, 'laterality', v ?? '')}
             placeholder="laterality"
           >
-            {lateralityData.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            {lateralityData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
           </Select>
         </Form.Item>
 
@@ -796,7 +796,7 @@ const TissueSampleRow = ({
                 {originData
                   .filter(o => o.originType === type)
                   .map(o => (
-                    <Option key={o.identifier} value={o.identifier} label={o.name}>
+                    <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>
                       {o.name}
                     </Option>
                   ))}
@@ -819,10 +819,10 @@ const TissueSampleRow = ({
               disabled={isPrefilled}
             >
               <Select.OptGroup label="Disease">
-                {diseaseData.map(o => <Option key={o.identifier} value={o.identifier} label={o.name}>{o.name}</Option>)}
+                {diseaseData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>{o.name}</Option>)}
               </Select.OptGroup>
               <Select.OptGroup label="Disease Model">
-                {diseaseModelData.map(o => <Option key={o.identifier} value={o.identifier} label={o.name}>{o.name}</Option>)}
+                {diseaseModelData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>{o.name}</Option>)}
               </Select.OptGroup>
             </Select>
           </Form.Item>
@@ -904,7 +904,7 @@ const TissueSampleRow = ({
                   onChange={(v) => onStateChange(index, si, 'tissueSampleAttribute', v)}
                   placeholder="attribute"
                 >
-                  {tissueSampleAttributeData.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                  {tissueSampleAttributeData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                 </Select>
               </Form.Item>
 
@@ -2245,7 +2245,7 @@ export default function Subjects({ form, onChange, data = {} }) {
                             onChange={(v) => updateGroupState(gi, { ageCategory: v })}
                             placeholder="age category (this group spans)..."
                           >
-                            {agecategory.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                            {agecategory.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                           </Select>
                         </Form.Item>
                         <Form.Item label={<span style={LABEL_STYLE}>Attribute</span>} style={{ flex: '0 0 220px', marginBottom: 0 }}>
@@ -2254,7 +2254,7 @@ export default function Subjects({ form, onChange, data = {} }) {
                             onChange={(v) => updateGroupState(gi, { attribute: v })}
                             placeholder="attribute..."
                           >
-                            {subjectAttributeData.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                            {subjectAttributeData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                           </Select>
                         </Form.Item>
                         <Form.Item label={<span style={LABEL_STYLE}>Handedness</span>} style={{ flex: '0 0 220px', marginBottom: 0 }}>
@@ -2263,7 +2263,7 @@ export default function Subjects({ form, onChange, data = {} }) {
                             onChange={(v) => updateGroupState(gi, { handedness: v })}
                             placeholder="handedness (this group spans)..."
                           >
-                            {handedness.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                            {handedness.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                           </Select>
                         </Form.Item>
                         <Form.Item label={<span style={LABEL_STYLE}>Pathology</span>} style={{ flex: '0 0 260px', marginBottom: 0 }}>
@@ -2278,10 +2278,10 @@ export default function Subjects({ form, onChange, data = {} }) {
                             }}
                           >
                             <Select.OptGroup label="Disease">
-                              {diseaseData.map(o => <Option key={o.identifier} value={o.identifier} label={o.name}>{o.name}</Option>)}
+                              {diseaseData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>{o.name}</Option>)}
                             </Select.OptGroup>
                             <Select.OptGroup label="Disease Model">
-                              {diseaseModelData.map(o => <Option key={o.identifier} value={o.identifier} label={o.name}>{o.name}</Option>)}
+                              {diseaseModelData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition} label={o.name}>{o.name}</Option>)}
                             </Select.OptGroup>
                           </Select>
                         </Form.Item>
@@ -2631,7 +2631,7 @@ export default function Subjects({ form, onChange, data = {} }) {
                             onChange={(v) => updateCollectionState(ci, { attribute: v })}
                             placeholder="attribute..."
                           >
-                            {tissueSampleAttributeData.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                            {tissueSampleAttributeData.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
                           </Select>
                         </Form.Item>
                         <Form.Item label={<span style={LABEL_STYLE}>Age range (min)</span>} style={{ flex: '0 0 195px', marginBottom: 0 }}>

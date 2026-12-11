@@ -1,4 +1,5 @@
 import { Form as AntForm, Input } from 'antd'
+import { normalizeOrcid, tidyOrcid, ORCID_HELP } from './orcid.js'
 import { useEffect } from 'react'
 import FormShell from './FormShell'
 import OrganizationSelect from './OrganizationSelect.jsx'
@@ -50,16 +51,8 @@ export default function Introduction({ form, onChange, data, embedded = false, r
   }*/
 
   const checkOrcid = (rule, value, callback) => {
-    if (!value || value.trim() === '') return callback()
-
-    // last group is 3 digits + one digit-or-X  e.g. 3486 or 348X
-    const orcidRegex    = /^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/
-    const orcidUrlRegex = /^https:\/\/orcid\.org\/\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/
-
-    if (orcidRegex.test(value) || orcidUrlRegex.test(value)) {
-      return callback()
-    }
-    return callback('Please provide the ORCID in this format: https://orcid.org/xxxx-xxxx-xxxx-xxxx (last character may be X)')
+    if (!value || String(value).trim() === '') return callback()
+    return normalizeOrcid(value) ? callback() : callback(ORCID_HELP)
   }
 
   return (
@@ -109,6 +102,7 @@ export default function Introduction({ form, onChange, data, embedded = false, r
         <AntForm.Item
           label="Contact person's ORCID"
           name={['contactperson', 'orcid']}
+          normalize={tidyOrcid}
           rules={[{ validator: checkOrcid }]}>
           <Input placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx" />
         </AntForm.Item>
@@ -150,10 +144,10 @@ export default function Introduction({ form, onChange, data, embedded = false, r
         <AntForm.Item
           label="Data custodian's ORCID"
           name={['custodian', 'orcid']} 
-          placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx"
+          normalize={tidyOrcid}
           rules={[
             { validator: checkOrcid }]}>
-          <Input/>
+          <Input placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx" />
         </AntForm.Item>
 {/* 
         <AntForm.Item
