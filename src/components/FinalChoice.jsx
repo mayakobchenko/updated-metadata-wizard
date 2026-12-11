@@ -11,13 +11,14 @@ import {
 } from '@ant-design/icons'
 import { describeUnlinked, describeDeleted } from './kgIdentity.js'
 
-export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDescriptor, downloadDocx, dataDescriptorEnabled, getTicketId, downloadJson, formData, getMissing, onGoToStep }) {
+export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDescriptor, saveDraftNow, driveLink, downloadDocx, dataDescriptorEnabled, getTicketId, downloadJson, formData, getMissing, onGoToStep }) {
 
   // ── mandatory fields: the metadata cannot be submitted while something is missing ──
   const [missing, setMissing] = useState([])
 
 
   // ── the data descriptor (Word and PDF) goes to the Collab drive and to the ticket together with the metadata ──
+  const [draftInDrive, setDraftInDrive] = useState(false)
   const [dd, setDd] = useState(null)   // null | { status: 'sent' | 'skipped' | 'error', drive, ticket, reason }
   const [ddError, setDdError] = useState('')
   const handleDownloadDd = async () => {
@@ -121,7 +122,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
       } else if (kgResult.ok && !kgResult.data?.error) {
         kgSucceeded = true
         const gone = new Set((kgResult.data?.deleted || []).map(d => d.id))      // a deleted instance is not also listed as unlinked
-        setUnlinked([...describeDeleted(kgResult.data?.deleted, kgResult.data?.notDeleted), ...describeUnlinked((kgResult.data?.unlinked || []).filter(u => !gone.has(u.id)))])
+        setUnlinked([...describeDeleted([], kgResult.data?.notDeleted), ...describeUnlinked((kgResult.data?.unlinked || []).filter(u => !gone.has(u.id)))])
       } else {
         kgErrorDetail = kgResult.data?.error || kgResult.data?.message || `Server error ${kgResult.status}`
       }
@@ -131,6 +132,11 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
 
     if (ddPromise) setDd(await ddPromise)
 
+    // ── the draft (JSON) in the Collab drive, saved after the upload so that it holds the KG ids of what was written ──
+    let draftSaved = false
+    if (saveDraftNow) { try { draftSaved = !!(await saveDraftNow()) } catch { draftSaved = false } }
+    setDraftInDrive(draftSaved)
+
     // ── step 4: set final status ──────────────────────────────────────────────
     if (sessionExpired) {
       setStatus('session_expired')
@@ -138,12 +144,12 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
     }
 
     if (kgSucceeded) {
-      setStatus(zammadSucceeded ? 'success' : 'success_no_ticket')
+      setStatus(zammadSucceeded || draftSaved ? 'success' : 'success_no_ticket')
       return
     }
 
     setErrorDetail(kgErrorDetail)
-    setStatus(zammadSucceeded ? 'error_but_json_saved' : 'error')
+    setStatus(zammadSucceeded || draftSaved ? 'error_but_json_saved' : 'error')
   }
 
   const handleClose = () => {
@@ -161,10 +167,10 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
       type="info"
       showIcon
       style={{ textAlign: 'left', marginTop: 12 }}
-      message={`${unlinked.length} change${unlinked.length === 1 ? '' : 's'} in the Knowledge Graph for what you removed`}
+      message={`${unlinked.length} removed item${unlinked.length === 1 ? ' is' : 's are'} still in the Knowledge Graph`}
       description={
         <>
-          <div>These were removed in the form. What nothing else links to is deleted in the Knowledge Graph; the rest is kept and listed with the reason.</div>
+          <div>You removed these in the form, but other items still link to them, or they were not part of the form. Everything else you removed was deleted. Submit again after the other items are gone, or ask a curator.</div>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{unlinked.map((line, i) => <li key={i}>{line}</li>)}</ul>
         </>
       }
@@ -173,9 +179,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
 
   const ddNote = dd && (
     dd.status === 'sent' ? (
-      <Alert type="success" showIcon style={{ textAlign: 'left', marginTop: 12 }}
-        message="Data descriptor sent"
-        description={`The Word and PDF files are ${[dd.drive ? 'in the top folder of your Collab drive' : '', dd.ticket ? 'attached to your support ticket' : ''].filter(Boolean).join(' and ')}.${dd.reason ? ` ${dd.reason}` : ''}`} />
+      dd.reason ? <Alert type="warning" showIcon style={{ textAlign: 'left', marginTop: 12 }} message="The data descriptor was sent, with a problem" description={dd.reason} /> : null
     ) : dd.status === 'skipped' ? (
       <Alert type="info" showIcon style={{ textAlign: 'left', marginTop: 12 }}
         message="The data descriptor was not sent"
@@ -257,7 +261,11 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
             status="success"
             icon={<CheckCircleOutlined style={{ color: '#52c41a', fontSize: 56 }} />}
             title="Submission successful!"
-            subTitle="Your metadata has been submitted to the EBRAINS Knowledge Graph and saved to your support ticket."
+            subTitle={<>
+              Your metadata was submitted to the EBRAINS Knowledge Graph{draftInDrive ? ' and the draft (JSON) was saved in the Collab drive' : ''}.
+              {dd?.status === 'sent' ? ' The data descriptor (Word and PDF) was sent too.' : ''}
+              {draftInDrive && driveLink && <><br /><a href={driveLink} target="_blank" rel="noreferrer">Open the Collab drive</a></>}
+            </>}
             extra={[
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
@@ -271,7 +279,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
           <Result
             icon={<WarningOutlined style={{ color: '#faad14', fontSize: 56 }} />}
             title="Metadata uploaded successfully"
-            subTitle="Your metadata is in the Knowledge Graph, but could not be saved to your support ticket automatically."
+            subTitle="Your metadata is in the Knowledge Graph, but the draft could not be saved in the Collab drive or attached to your support ticket."
             extra={[
               downloadButton,
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
