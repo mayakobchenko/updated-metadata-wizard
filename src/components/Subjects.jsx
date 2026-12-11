@@ -77,7 +77,7 @@ const LABEL_STYLE = { fontSize: 11, color: '#888', marginBottom: 2 }
 
 // ─── value+unit field (replaces deprecated Input.Group) ──────────────────────
 
-const ValueUnitField = ({ value, unit, onValueChange, onUnitChange, units, valuePlaceholder = 'value', disabled = false }) => (
+const ValueUnitField = ({ value, unit, onValueChange, onUnitChange, units, valuePlaceholder = 'value', disabled = false, requireUnit = false }) => (
   <div style={{ display: 'flex', gap: 2 }}>
     <Input
       size="small"
@@ -95,6 +95,7 @@ const ValueUnitField = ({ value, unit, onValueChange, onUnitChange, units, value
       value={unit || undefined}
       onChange={onUnitChange}
       placeholder="unit"
+      status={requireUnit && !disabled && String(value ?? '').trim() !== '' && !unit ? 'error' : ''}   // a value needs its unit
       style={{ width: '60%', minWidth: 0 }}
       disabled={disabled}
     >
@@ -506,6 +507,7 @@ const SubjectRow = ({
                   onValueChange={(e) => onStateChange(index, si, 'age', e.target.value)}
                   onUnitChange={(v) => onStateChange(index, si, 'ageUnit', v ?? '')}
                   units={ageUnits}
+                  requireUnit
                 />
               </Form.Item>
 
@@ -516,6 +518,7 @@ const SubjectRow = ({
                   onValueChange={(e) => onStateChange(index, si, 'weight', e.target.value)}
                   onUnitChange={(v) => onStateChange(index, si, 'weightUnit', v ?? '')}
                   units={weightUnits}
+                  requireUnit
                 />
               </Form.Item>
             </div>
@@ -870,6 +873,7 @@ const TissueSampleRow = ({
                   onValueChange={(e) => onStateChange(index, si, 'age', e.target.value)}
                   onUnitChange={(v) => onStateChange(index, si, 'ageUnit', v ?? '')}
                   units={ageUnits}
+                  requireUnit
                 />
               </Form.Item>
 
@@ -880,6 +884,7 @@ const TissueSampleRow = ({
                   onValueChange={(e) => onStateChange(index, si, 'weight', e.target.value)}
                   onUnitChange={(v) => onStateChange(index, si, 'weightUnit', v ?? '')}
                   units={weightUnits}
+                  requireUnit
                 />
               </Form.Item>
 
