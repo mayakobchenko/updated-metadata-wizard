@@ -46,3 +46,9 @@ const real = '/mnt/user-data/attachments/e33fbf99-34f8-535c-8101-4bf56a2a4430/87
 test('the Spatial navigation draft (23 subjects) is complete', { skip: !fs.existsSync(real) }, () => {
   assert.deepEqual(subjectProblems(JSON.parse(fs.readFileSync(real, 'utf8')).subjectMetadata), [])
 })
+
+test('an age or weight without a unit is a problem (issue #9)', () => {
+  const sm = { subjects: [{ id: 1, species: 's', states: [{ id: 1, ageCategory: 'a', subjectAttribute: ['x'], age: '8', weight: '20', weightUnit: 'g' }] }] }
+  assert.ok(subjectProblems(sm).some(p => /age but no unit/.test(p)))
+  assert.ok(!subjectProblems(sm).some(p => /weight but no unit/.test(p)))
+})

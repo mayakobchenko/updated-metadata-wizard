@@ -54,6 +54,11 @@ export function subjectProblems(smRaw = {}) {
   add(n(samples, x => !x.type), 'tissue sample(s) without a type (Tissue Samples tab)')
   add(n(samples, x => !x.origin), 'tissue sample(s) without an origin (Tissue Samples tab)')
   add(n(sampleStates, x => !(x.tissueSampleAttribute || []).length), 'tissue sample state(s) without an attribute (Tissue Samples tab)')
+  const has = (v) => v !== undefined && v !== null && String(v).trim() !== ''
+  add(n(states, x => has(x.age) && !x.ageUnit), 'subject state(s) with an age but no unit')
+  add(n(states, x => has(x.weight) && !x.weightUnit), 'subject state(s) with a weight but no unit')
+  add(n(sampleStates, x => has(x.age) && !x.ageUnit), 'tissue sample state(s) with an age but no unit (Tissue Samples tab)')
+  add(n(sampleStates, x => has(x.weight) && !x.weightUnit), 'tissue sample state(s) with a weight but no unit (Tissue Samples tab)')
   if (subjects.length) add(n([...(sm.tissueSamples || []), ...collections], linkIncomplete), 'tissue sample or collection(s) not linked to a subject (Tissue Samples tab)')
   return out
 }
