@@ -1259,6 +1259,22 @@ if "copyright" not in dsv_attributes and "copyright" in d1 and d1.get("copyright
         _copyright_cleared = True
         print("DEBUG copyright removed in the form → removing it from the DatasetVersion", file=sys.stderr)
 
+# Emptied fields are removed in the KG only when the form was prefilled from the KG without a problem (kgLoadedOk)
+CLEAR_EMPTIED = data.get("kgLoadedOk") is True
+if CLEAR_EMPTIED:
+    try:
+        _dsv_now = get_instance(dsv_id) or {}
+    except KGLookupError as e:
+        _dsv_now = {}
+        print(f"DEBUG could not read the DatasetVersion to find emptied fields: {e}", file=sys.stderr)
+    _emptied = [k for k in ("homepage", "supportChannel", "relatedPublication", "otherContribution")
+                if k not in dsv_attributes and _dsv_now.get(V + k) not in (None, [], {}, "")]
+    if "accessibility" not in dsv_attributes and EMBARGO_ACCESS_ID in json.dumps(_dsv_now.get(V + "accessibility")):
+        _emptied += ["accessibility", "releaseDate"]
+    for k in _emptied:
+        dsv_attributes[k] = None
+        print(f"DEBUG DatasetVersion: {k} emptied in the form → removed in the KG", file=sys.stderr)
+
 dsv_result = KG_patch(dsv_id, dsv_attributes, space=dsv_space)
 if _copyright_cleared:
     try:
@@ -1526,6 +1542,19 @@ def node_for_patch(node):
     return {k: v for k, v in node.items() if k != "internalIdentifier"}
 
 
+# Optional properties of the form's specimens that are removed in the KG when the person emptied them in the form.
+CLEARABLE = {
+    "Subject": ("biologicalSex",),
+    "SubjectState": ("age", "weight", "additionalRemarks", "handedness", "relativeTimeIndication"),
+    "SubjectGroup": ("biologicalSex", "additionalRemarks"),
+    "SubjectGroupState": ("ageCategory", "attribute", "pathology", "handedness", "age"),
+    "TissueSample": ("biologicalSex", "laterality"),
+    "TissueSampleState": ("age", "weight", "additionalRemarks", "relativeTimeIndication"),
+    "TissueSampleCollection": ("biologicalSex", "type", "laterality", "origin", "additionalRemarks"),
+    "TissueSampleCollectionState": ("attribute", "age"),
+}
+
+
 def write_entry(target, local_uuid, node, identified_by_kg_id):
     """
     Writes `node` to the instance `target` = (uuid, payload) from
@@ -1538,7 +1567,16 @@ def write_entry(target, local_uuid, node, identified_by_kg_id):
     instance_uuid, payload = target
     if instance_uuid:
         space = (payload or {}).get(_META_SPACE) or EXPECTED_SPACE
-        result = KG_patch(instance_uuid, node_for_patch(node), space=space, create_attr=node,
+        patch_node = dict(node_for_patch(node))
+        # what the person emptied in the form, and the KG still has, is removed there (PATCH null) — only for an
+        # instance the form was loaded from, and only when the form was prefilled from the KG without a problem
+        if identified_by_kg_id and CLEAR_EMPTIED:
+            kind = node["@type"][0].split("/")[-1]
+            for prop in CLEARABLE.get(kind, ()):
+                if prop not in patch_node and (payload or {}).get(V + prop) not in (None, [], {}, ""):
+                    patch_node[prop] = None
+                    print(f"DEBUG {kind} {instance_uuid}: {prop} emptied in the form → removed in the KG", file=sys.stderr)
+        result = KG_patch(instance_uuid, patch_node, space=space, create_attr=node,
                           create_if_missing=not identified_by_kg_id)
         print(f"DEBUG updated existing {node['@type'][0].split('/')[-1]} {instance_uuid}", file=sys.stderr)
         return instance_uuid, result

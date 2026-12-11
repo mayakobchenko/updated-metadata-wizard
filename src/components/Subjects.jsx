@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal } from 'antd'
 import { withoutKgIdentity, hasKgEntries, removalWarning } from './kgIdentity.js'
 import { blankCollection } from './requiredFields.js'
+import { DAYS_PER_UNIT, unitNameById, ageRangeOf } from './ageRange.js'
 
 const { Option } = Select
 const { TabPane } = Tabs
@@ -27,18 +28,7 @@ const WEIGHT_UNIT_NAMES = new Set([
 // between them (or with calendar units) isn't a simple day-count — it
 // would need a species/litter-specific gestation length we don't have.
 // Ages in those units are left for manual entry rather than guessed.
-const DAYS_PER_UNIT = {
-  millisecond: 1 / 86400000,
-  second:      1 / 86400,
-  minute:      1 / 1440,
-  hour:        1 / 24,
-  day:         1,
-  week:        7,
-  month:       30.44,  // average Gregorian month
-  year:        365.25, // average Gregorian year, accounting for leap years
-}
-
-const unitNameById = (unitId, unitsList) => unitsList.find(u => u.identifier === unitId)?.name
+// DAYS_PER_UNIT and unitNameById live in ageRange.js
 
 // Computes { age, ageUnit } for a time point from the PREVIOUS time
 // point's age plus "time since previous state" — only when both units are
@@ -1547,17 +1537,7 @@ export default function Subjects({ form, onChange, data = {} }) {
     const handednessValues = [...new Set(group.subjects.map(s => s.handedness).filter(Boolean))]
     const pathologyValues  = [...new Set(allStates.flatMap(st => [...(st.disease || []), ...(st.diseaseModel || [])]))]
 
-    const agesWithUnits = allStates
-      .map(st => ({ value: parseFloat(st.age), unit: st.ageUnit }))
-      .filter(a => !isNaN(a.value))
-
-    let ageMin = '', ageMinUnit = '', ageMax = '', ageMaxUnit = ''
-    if (agesWithUnits.length) {
-      const minEntry = agesWithUnits.reduce((a, b) => (a.value <= b.value ? a : b))
-      const maxEntry = agesWithUnits.reduce((a, b) => (a.value >= b.value ? a : b))
-      ageMin = String(minEntry.value); ageMinUnit = minEntry.unit || ''
-      ageMax = String(maxEntry.value); ageMaxUnit = maxEntry.unit || ''
-    }
+    const { ageMin, ageMinUnit, ageMax, ageMaxUnit } = ageRangeOf(allStates, ageUnits)
 
     return {
       ...group,
@@ -1781,17 +1761,7 @@ export default function Subjects({ form, onChange, data = {} }) {
     const allStates = collection.samples.flatMap(s => (s.states && s.states.length) ? s.states : [{}])
     const attributes = [...new Set(allStates.flatMap(st => st.tissueSampleAttribute || []))]
 
-    const agesWithUnits = allStates
-      .map(st => ({ value: parseFloat(st.age), unit: st.ageUnit }))
-      .filter(a => !isNaN(a.value))
-
-    let ageMin = '', ageMinUnit = '', ageMax = '', ageMaxUnit = ''
-    if (agesWithUnits.length) {
-      const minEntry = agesWithUnits.reduce((a, b) => (a.value <= b.value ? a : b))
-      const maxEntry = agesWithUnits.reduce((a, b) => (a.value >= b.value ? a : b))
-      ageMin = String(minEntry.value); ageMinUnit = minEntry.unit || ''
-      ageMax = String(maxEntry.value); ageMaxUnit = maxEntry.unit || ''
-    }
+    const { ageMin, ageMinUnit, ageMax, ageMaxUnit } = ageRangeOf(allStates, ageUnits)
 
     return {
       ...collection,

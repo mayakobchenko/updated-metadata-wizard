@@ -41,7 +41,7 @@ At submission the wizard writes an entry that has a `kgId` to that instance (aft
 
 ## What a submission writes
 
-A KG `PATCH` replaces each property it is sent and leaves the properties it is not sent unchanged. The wizard sends a property only when the form has a value for it; a cleared field is not sent, so the KG keeps the old value.
+A KG `PATCH` replaces each property it is sent and leaves the properties it is not sent unchanged. The wizard sends a property only when the form has a value for it. A field that the person emptied in the form is removed in the KG too (the wizard sends `null` for it, which the KG accepts as "remove this property"), but only when the form was prefilled from the KG without a problem, so that an empty field means "emptied" and not "not loaded".
 
 - **Dataset version:** full name, short name, home page, support channels, licence, accessibility and release date (with an embargo), data types, experimental approaches, techniques, preparation designs, study targets, copyright, related publications, other contributions, and the list of studied specimens.
 - **Dataset:** full name, short name, description, authors, custodian.
@@ -68,7 +68,7 @@ When the Data Descriptor step is complete (summary, methods, usage notes and aut
 
 ## Known limits
 
-- A **cleared field is not removed in the KG**: the wizard does not send empty values, so a title, description or list that is emptied in the form keeps its old value in the KG until a curator removes it there. The Knowledge Graph documentation says that instances can be changed by `PUT` or `PATCH`, but does not say how a `PATCH` removes a property, so the wizard does not guess.
+- **Emptied fields are removed in the KG** for the optional properties of the dataset version (home page, support channels, related publications, other contributions, copyright, embargo) and of the specimens that were loaded from the KG (sex, laterality, age, weight, remarks, handedness and similar). Required fields and links are not removed this way. If the prefill from the KG failed or was partial, nothing is removed.
 - Specimens removed before this feature existed (they are in the KG, not in the form and not in `kgLoaded`) are not deleted; a curator deletes them in the KG.
 - A draft carries the `kgId`s of the dataset it was made for. If it is imported into another dataset, those entries are refused at submission (they are in another collab space).
 - The properties the wizard does not read back from the KG are funding, CRediT roles, and the e-mail addresses and affiliations of persons.

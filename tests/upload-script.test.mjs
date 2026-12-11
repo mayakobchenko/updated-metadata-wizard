@@ -360,6 +360,29 @@ test('age and weight without a unit are not uploaded (no default unit)', { skip:
   assert.equal(age.minValueUnit, undefined)
 })
 
+test('what the person emptied in the form is removed in the KG, only after a clean prefill (PATCH null)', { skip: noPython }, () => {
+  const make = (kgLoadedOk) => runUpload({
+    form: { kgLoadedOk, dataset2: { homePage: '' }, subjectMetadata: {
+      subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: loaded([11, 'G state']), name: 'G',
+        groupState: { kgId: KG + uuid(11), lookupLabel: 'G state' }, subjects: [] }],
+      tissueCollections: [],
+    } },
+    dsvProps: { homepage: { '@id': 'https://example.org' } },
+    instances: [
+      kgInstance(10, 'SubjectGroup', { lookupLabel: 'G', studiedState: [ref(11)], additionalRemarks: 'old remark' }),
+      kgInstance(11, 'SubjectGroupState', { lookupLabel: 'G state', age: { minValue: 3 } }),
+    ],
+  })
+  const on = make(true).byId
+  assert.equal(on[uuid(11)][V + 'age'], undefined)
+  assert.equal(on[uuid(10)][V + 'additionalRemarks'], undefined)
+  assert.equal(on[DSV][V + 'homepage'], undefined)
+  const off = make(false).byId
+  assert.deepEqual(off[uuid(11)][V + 'age'], { minValue: 3 })
+  assert.equal(off[uuid(10)][V + 'additionalRemarks'], 'old remark')
+  assert.ok(off[DSV][V + 'homepage'])
+})
+
 test('a tissue sample: patched by @id, a removed state unlinked and listed', { skip: noPython }, () => {
   const { byId, output } = runUpload({
     form: { subjectMetadata: { tissueSamples: [{ id: 1, kgId: KG + uuid(30), loadedStates: loaded([31, 'ts fresh'], [32, 'ts fixed']), sampleID: 'ts',

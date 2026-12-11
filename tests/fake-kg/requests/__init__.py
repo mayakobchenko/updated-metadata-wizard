@@ -148,6 +148,8 @@ def patch(url=None, headers=None, data=None, timeout=None, **kwargs):
     if inst is None:
         return Response(404, {"error": "not found"})
     inst.update(body)
+    for k in [k for k, v in body.items() if v is None]:   # a property sent as null is removed (as the KG does)
+        inst.pop(k, None)
     return Response(200, {"data": inst})
 
 
