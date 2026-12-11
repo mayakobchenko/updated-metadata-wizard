@@ -80,13 +80,13 @@ export function generateDescriptorPdf({ dd = {}, fullData = {}, figures = [] }) 
   const need = (h) => { if (y + h > H - MARGIN) { doc.addPage(); y = MARGIN } }
 
   // words with their style, wrapped to the width; returns the number of lines drawn
-  const drawRuns = (text, { x = MARGIN, width = maxW, size = BODY, bold = false, color = [30, 30, 30], gap = 0 } = {}) => {
+  const drawRuns = (text, { x = MARGIN, width = maxW, size = BODY, bold = false, color = [30, 30, 30], gap = 0, spaceEm = 0.278 } = {}) => {
     const words = []
     for (const r of inlineRuns(latin1(text))) {
       for (const part of r.text.split(/(\s+)/)) if (part !== '') words.push({ text: part, bold: bold || r.bold, sup: r.sup })
     }
     const widthOf = (w) => {
-      if (/^\s+$/.test(w.text)) return (w.sup ? size * 0.65 : size) * 0.278 * 0.3528 * w.text.length   // Helvetica space: 278/1000 em
+      if (/^\s+$/.test(w.text)) return (w.sup ? size * 0.65 : size) * spaceEm * 0.3528 * w.text.length   // Helvetica space: 278/1000 em
       doc.setFont('helvetica', w.bold ? 'bold' : 'normal'); doc.setFontSize(w.sup ? size * 0.65 : size)
       return doc.getTextWidth(w.text)
     }
@@ -110,8 +110,8 @@ export function generateDescriptorPdf({ dd = {}, fullData = {}, figures = [] }) 
 
   for (const b of parseBlocks(markdown)) {
     if (b.kind === 'meta') { running = latin1(b.text); continue }
-    if (b.kind === 'h1') { need(18); y += 2; drawRuns(b.text, { size: 18, bold: true, gap: 3 }); continue }
-    if (b.kind === 'h2') { need(16); y += 3; drawRuns(b.text, { size: 13, bold: true, color: [0, 130, 60], gap: 1.5 }); continue }
+    if (b.kind === 'h1') { need(18); y += 2; drawRuns(b.text, { size: 18, bold: true, gap: 3, spaceEm: 0.6 }); continue }
+    if (b.kind === 'h2') { need(16); y += 3; drawRuns(b.text, { size: 13, bold: true, color: [0, 130, 60], gap: 1.5, spaceEm: 0.6 }); continue }
     if (b.kind === 'h3') { need(12); y += 1.5; drawRuns(b.text, { size: 11, bold: true, gap: 1 }); continue }
     if (b.kind === 'p') { drawRuns(b.text, { gap: 1.8 }); continue }
     if (b.kind === 'li') {

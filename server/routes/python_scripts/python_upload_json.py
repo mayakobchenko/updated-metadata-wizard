@@ -1246,6 +1246,20 @@ if contribution_nodes:
 
 # ── 2. patch DatasetVersion ───────────────────────────────────────────────────
 
+# The authors and the custodian live on the Dataset. A DatasetVersion that already lists its own
+# authors/custodian (set in the KG editor) would keep showing the old ones, so those two lists are kept in step.
+try:
+    _dsv_now = get_instance(dsv_id) or {}
+except KGLookupError as e:
+    _dsv_now = {}
+    print(f"DEBUG could not read the DatasetVersion's own authors: {e}", file=sys.stderr)
+if valid_authors and _dsv_now.get(V + "author"):
+    dsv_attributes["author"] = [{"@id": a} for a in valid_authors]
+    print("DEBUG DatasetVersion already had its own authors → updated too", file=sys.stderr)
+if custodian_url and isinstance(custodian_url, str) and custodian_url.startswith("http") and _dsv_now.get(V + "custodian"):
+    dsv_attributes["custodian"] = [{"@id": custodian_url}] if isinstance(_dsv_now.get(V + "custodian"), list) else {"@id": custodian_url}
+    print("DEBUG DatasetVersion already had its own custodian → updated too", file=sys.stderr)
+
 dsv_result = KG_patch(dsv_id, dsv_attributes, space=dsv_space)
 results.append({"datasetVersion": dsv_result})
 
