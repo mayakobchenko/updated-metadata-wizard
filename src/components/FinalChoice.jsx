@@ -270,7 +270,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
           >
-            {unlinkedNote}{ddNote}
+            {(unlinkedNote || ddNote) ? <>{unlinkedNote}{ddNote}</> : null}
           </Result>
         )}
 
@@ -285,7 +285,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDesc
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
           >
-            {unlinkedNote}{ddNote}
+            {(unlinkedNote || ddNote) ? <>{unlinkedNote}{ddNote}</> : null}
             <Alert
               type="warning"
               showIcon

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal } from 'antd'
 import { withoutKgIdentity, hasKgEntries, removalWarning } from './kgIdentity.js'
+import { blankCollection } from './requiredFields.js'
 
 const { Option } = Select
 const { TabPane } = Tabs
@@ -2535,11 +2536,11 @@ export default function Subjects({ form, onChange, data = {} }) {
                         <Form.Item
                           label={<span style={LABEL_STYLE}>Extracted from subject <span style={{ color: '#ff4d4f' }}>*</span></span>}
                           style={{ flex: '0 0 320px', marginBottom: 0 }}
-                          validateStatus={collection.linkedSubjectId ? '' : 'error'}
-                          help={collection.linkedSubjectId ? '' : 'Required'}
+                          validateStatus={collection.linkedSubjectId || blankCollection(collection) ? '' : 'error'}
+                          help={collection.linkedSubjectId || blankCollection(collection) ? '' : 'Required'}
                         >
                           <Select {...sel()} size="small"
-                            status={collection.linkedSubjectId ? '' : 'error'}
+                            status={collection.linkedSubjectId || blankCollection(collection) ? '' : 'error'}
                             value={collection.linkedSubjectId || undefined}
                             onChange={(v) => updateCollLinkedSubject(ci, v ?? null)}
                             placeholder="link this whole collection to a subject..."

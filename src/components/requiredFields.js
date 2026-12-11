@@ -19,7 +19,7 @@ const emptyDeep = (v, skip = []) => {
   return false
 }
 const blankSample = (x) => !x.kgId && emptyDeep(x, ['id', 'states']) && (x.states || []).every(st => !st.kgId && emptyDeep(st, ['id']))
-const blankCollection = (c) => !c.kgId && emptyDeep(c, ['id', 'samples', 'collectionState']) && emptyDeep(c.collectionState)
+export const blankCollection = (c) => !c.kgId && emptyDeep(c, ['id', 'samples', 'collectionState']) && emptyDeep(c.collectionState)
   && (c.samples || []).every(blankSample)
 
 export function withoutBlankSpecimens(sm = {}) {
