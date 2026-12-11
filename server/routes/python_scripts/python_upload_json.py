@@ -1697,16 +1697,16 @@ def build_subject_instance(subject, group_uuid=None):
         if st_remarks:
             state_node["additionalRemarks"] = st_remarks
 
-        if nonempty(st.get("age", "")):
+        if nonempty(st.get("age", "")) and nonempty(st.get("ageUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["age"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("ageUnit") or KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"},
+                "unit":  {"@id": st["ageUnit"]},
                 "value": normalize_numeric_value(st["age"])
             }
-        if nonempty(st.get("weight", "")):
+        if nonempty(st.get("weight", "")) and nonempty(st.get("weightUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["weight"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("weightUnit") or KG_PREFIX + "9cf99c79-fb70-4a4d-9806-c5fe1b5687a4"},
+                "unit":  {"@id": st["weightUnit"]},
                 "value": normalize_numeric_value(st["weight"])
             }
 
@@ -2052,17 +2052,17 @@ if subject_metadata.get("subjectGroups"):
             age_min = nonempty(group_state_data.get("ageMin", ""))
             age_max = nonempty(group_state_data.get("ageMax", ""))
             if age_min or age_max:
-                default_unit = KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"
                 age_range = {"@type": f"{T}QuantitativeValueRange"}
-                if age_min:
+                if age_min and nonempty(group_state_data.get("ageMinUnit", "")):
                     age_range["minValue"] = normalize_numeric_value(age_min)
                     age_range["minValueUnit"] = {
-                        "@id": group_state_data.get("ageMinUnit") or default_unit}
-                if age_max:
+                        "@id": group_state_data["ageMinUnit"]}
+                if age_max and nonempty(group_state_data.get("ageMaxUnit", "")):
                     age_range["maxValue"] = normalize_numeric_value(age_max)
                     age_range["maxValueUnit"] = {
-                        "@id": group_state_data.get("ageMaxUnit") or default_unit}
-                gs_node["age"] = age_range
+                        "@id": group_state_data["ageMaxUnit"]}
+                if len(age_range) > 1:   # a value without a unit is not uploaded
+                    gs_node["age"] = age_range
 
             final_gs_uuid, gs_result = post_or_patch(
                 gs_kg_id, str(uuid4()), gs_node, gs_label, "SubjectGroupState", linked_state_uuids(group_payload))
@@ -2167,16 +2167,16 @@ def build_tissue_sample_instance(sample, collection_uuid=None):
         if st_remarks:
             state_node["additionalRemarks"] = st_remarks
 
-        if nonempty(st.get("age", "")):
+        if nonempty(st.get("age", "")) and nonempty(st.get("ageUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["age"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("ageUnit") or KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"},
+                "unit":  {"@id": st["ageUnit"]},
                 "value": normalize_numeric_value(st["age"])
             }
-        if nonempty(st.get("weight", "")):
+        if nonempty(st.get("weight", "")) and nonempty(st.get("weightUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["weight"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("weightUnit") or KG_PREFIX + "9cf99c79-fb70-4a4d-9806-c5fe1b5687a4"},
+                "unit":  {"@id": st["weightUnit"]},
                 "value": normalize_numeric_value(st["weight"])
             }
 
@@ -2350,17 +2350,17 @@ for collection in subject_metadata.get("tissueCollections", []):
         age_min = nonempty(coll_state_data.get("ageMin", ""))
         age_max = nonempty(coll_state_data.get("ageMax", ""))
         if age_min or age_max:
-            default_unit = KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"
             age_range = {"@type": f"{T}QuantitativeValueRange"}
-            if age_min:
+            if age_min and nonempty(coll_state_data.get("ageMinUnit", "")):
                 age_range["minValue"] = normalize_numeric_value(age_min)
                 age_range["minValueUnit"] = {
-                    "@id": coll_state_data.get("ageMinUnit") or default_unit}
-            if age_max:
+                    "@id": coll_state_data["ageMinUnit"]}
+            if age_max and nonempty(coll_state_data.get("ageMaxUnit", "")):
                 age_range["maxValue"] = normalize_numeric_value(age_max)
                 age_range["maxValueUnit"] = {
-                    "@id": coll_state_data.get("ageMaxUnit") or default_unit}
-            cs_node["age"] = age_range
+                    "@id": coll_state_data["ageMaxUnit"]}
+            if len(age_range) > 1:   # a value without a unit is not uploaded
+                cs_node["age"] = age_range
 
         final_cs_uuid, cs_result = post_or_patch(
             cs_kg_id, str(uuid4()), cs_node, cs_label, "TissueSampleCollectionState",
