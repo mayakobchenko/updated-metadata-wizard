@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useAuthContext } from './context/NewContextProvider.jsx'
 import ConfigProvider from './ConfigProvider.jsx'
-import { Form as AntForm, Button, Modal, Upload, Alert, Typography, Switch, Popover, Select, Radio, Spin, message } from 'antd'
+import { Form as AntForm, Button, Modal, Upload, Alert, Typography, Switch, Popover, Select, Popconfirm, message } from 'antd'
 import { FileTextOutlined, LoadingOutlined, CheckCircleFilled, InfoCircleOutlined, WarningFilled } from '@ant-design/icons'
 import ProgressBar from './ProgressBar.jsx'
 import { DatasetStep, ContributorsStep } from './MergedSteps.jsx'
@@ -17,7 +17,8 @@ import useLoginKeepalive from './useLoginKeepalive.js'
 import { restoreWizardUrl } from './wizardUrl.js'
 import useCollabDraft, { INTERVAL_OPTIONS, intervalLabel } from './useCollabDraft.js'
 import { normalizeImportedJson } from './importNormalize.js'
-import { mergeKgIntoForm, describeAdded } from './kgMerge.js'
+import { mergeKgIntoForm } from './kgMerge.js'
+import { generateDescriptorPdf } from './descriptorPdf.js'
 import { removedKgEntries, applyDeleted } from './kgIdentity.js'
 import { applyWrittenIdentities } from './kgIdentity.js'
 import { renderDataDescriptor, downloadBlob } from './renderDescriptor'
@@ -479,7 +480,9 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     const dd = fd.dataDescriptor || {}
     const missing = ['summary', 'methods', 'usageNotes'].filter(f => !(dd[f] || '').toString().trim())
     if (missing.length || !(dd.authors || []).length) {
-      throw new Error('The data descriptor is not complete yet. Please fill in the Data Descriptor step (summary, methods, usage notes and authors) first.')
+      const err = new Error('The data descriptor is not complete yet (it needs a summary, methods, usage notes and authors).')
+      err.incomplete = true
+      throw err
     }
     return renderDataDescriptor({
       dd: { ...dd, title: fd.dataset1?.dataTitle || dd.title },
@@ -488,20 +491,48 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     })
   }
 
-  const saveDocxToZammad = async (ticketId) => {
-    const { blob } = await buildDocx()
+  const blobToBase64 = async (blob) => {
     const bytes = new Uint8Array(await blob.arrayBuffer())
     let bin = ''
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
-    return fetch('/api/zammad/save-docx', {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ticketId,
-        docxBase64: btoa(bin),
-        datasetTitle: formDataRef.current?.dataset1?.dataTitle || 'dataset',
-      }),
-    })
+    return btoa(bin)
+  }
+
+  // Sent with Submit: the Word data descriptor and a PDF of it go to the top folder of the Collab drive and to the
+  // ticket. Returns { status: 'sent' | 'skipped' | 'error', drive, ticket, reason }; it never throws.
+  const sendDescriptor = async (ticketId) => {
+    let docx
+    try { docx = await buildDocx() } catch (e) { return { status: e.incomplete ? 'skipped' : 'error', reason: e.message } }
+    const fd = formDataRef.current || {}
+    let pdfBase64 = null, pdfNote = ''
+    try {
+      const dd = fd.dataDescriptor || {}
+      pdfBase64 = await blobToBase64(generateDescriptorPdf({ dd: { ...dd, title: fd.dataset1?.dataTitle || dd.title }, figures: getFigures(), fullData: fd }))
+    } catch (e) { console.warn('PDF of the data descriptor failed:', e); pdfNote = 'The PDF could not be made, only the Word file was sent.' }
+    const docxBase64 = await blobToBase64(docx.blob)
+    const dsv = String(fd.datasetVersionId || skjemaInfo?.datasetVersionId || '').toLowerCase()
+    const problems = []
+    let drive = false, ticket = false
+    if (collab.available && DATASET_VERSION_ID.test(dsv)) {
+      try {
+        const r = await fetch('/api/drive/descriptor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+          body: JSON.stringify({ datasetVersionId: dsv, docxBase64, pdfBase64 }) })
+        const body = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(body.error || `The server answered ${r.status}.`)
+        drive = true
+      } catch (e) { problems.push(`Not saved in the Collab drive: ${e.message}`) }
+    } else problems.push('There is no Collab drive for this dataset, so the files were not saved there.')
+    if (ticketId) {
+      try {
+        const r = await fetch('/api/zammad/save-docx', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticketId, docxBase64, pdfBase64, datasetTitle: fd.dataset1?.dataTitle || 'dataset' }) })
+        const body = await r.json().catch(() => ({}))
+        if (!r.ok) throw new Error(body.error || `The server answered ${r.status}.`)
+        ticket = true
+      } catch (e) { problems.push(`Not attached to the ticket: ${e.message}`) }
+    } else problems.push('No ticket was found, so the files were not attached to it.')
+    if (pdfNote) problems.push(pdfNote)
+    return { status: drive || ticket ? 'sent' : 'error', drive, ticket, reason: problems.join(' ') }
   }
 
   const downloadDocx = async () => {
@@ -635,77 +666,22 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
 
   const toggleCollab = (on) => { if (on) collab.enable(); else collab.disable() }
 
-  const loadFromCollab = async () => {
-    try {
-      const parsed = await collab.load()
-      figuresToApply.current = await collab.loadFigures().catch(() => null)
-      setImportFileName('metadata_wizard_draft.json (Collab drive)')
-      setImportError('')
-      setImportPreview(parsed)
-      setImportModalVisible(true)
-    } catch (e) { message.error(e.message) }
-  }
-
-  // ── what the Knowledge Graph already holds for this dataset version ─────────────────────────────────
-  // The collab space of the dataset version (subjects, persons, ...) and the dataset version itself, read with the
-  // person's own login. The person chooses what goes into the form: the draft of the Collab drive, the Knowledge Graph
-  // content, or both (the draft first, then what is only in the Knowledge Graph is added; nothing of the draft is replaced).
-  const [kg, setKg]                       = useState({ status: 'idle' })       // idle | loading | ready | error
-  const [sourceOpen, setSourceOpen]       = useState(false)
-  const [ticketNoteDone, setTicketNoteDone] = useState(false)   // the "ticket could not be read" notes were seen / answered
-  const sourceWasOpen = useRef(false)
-  useEffect(() => {
-    if (sourceOpen) sourceWasOpen.current = true
-    else if (sourceWasOpen.current) setTicketNoteDone(true)     // the source question was answered or skipped: the note is no longer needed
-  }, [sourceOpen])
-  const [sourceChoice, setSourceChoice]   = useState('')
-  const [sourceBusy, setSourceBusy]       = useState(false)
-  const [suggestSave, setSuggestSave]     = useState(false)
-  const chooserShown                      = useRef(false)
+  const [ticketNoteDone, setTicketNoteDone] = useState(false)   // the "ticket could not be read" notes were seen
+  const [loadState, setLoadState]         = useState({ status: 'idle' })   // idle | loading | done | partial | error
+  const autoLoaded                        = useRef(false)
+  const draftApplied                      = useRef(false)
   const currentDsv                        = String(formData?.datasetVersionId || skjemaInfo?.datasetVersionId || '').toLowerCase()
   const linkDsv                           = skjemaInfo?.urlDatasetVersionId || ''
   const draftExists                       = !!collab.remote?.exists
-  const kgHasContent                      = kg.status === 'ready' && Object.keys(kg.data || {}).some(k => k !== 'datasetVersionId')
 
+  // what the Knowledge Graph already holds for this dataset version (its collab space and the dataset version),
+  // read with the person's own login
   const fetchKg = async () => {
-    if (!DATASET_VERSION_ID.test(currentDsv)) return null
-    setKg({ status: 'loading', dsv: currentDsv })
-    try {
-      const res = await fetch(`/api/kgcollab/content?datasetVersionId=${currentDsv}`, { credentials: 'same-origin', cache: 'no-store' })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(body.error || `The server answered ${res.status}.`)
-      setKg({ status: 'ready', dsv: currentDsv, ...body })
-      return body
-    } catch (e) {
-      setKg({ status: 'error', dsv: currentDsv, error: e.message })
-      return null
-    }
+    const res = await fetch(`/api/kgcollab/content?datasetVersionId=${currentDsv}`, { credentials: 'same-origin', cache: 'no-store' })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.error || `The server answered ${res.status}.`)
+    return body
   }
-
-  const openSourceChooser = () => { setSourceChoice(''); setSourceOpen(true); fetchKg() }
-
-  // the preselected choice, once it is known what exists
-  useEffect(() => {
-    if (!sourceOpen || sourceChoice || kg.status === 'loading' || kg.status === 'idle') return
-    setSourceChoice(draftExists && kgHasContent ? 'both' : kgHasContent ? 'kg' : draftExists ? 'draft' : '')
-  }, [sourceOpen, sourceChoice, kg.status, draftExists, kgHasContent])
-
-  // A link with a DatasetVersionUUID: when the draft check of the Collab drive and the Nettskjema answer are in, ask what
-  // to load (once per page load). The form is only touched after the person has chosen.
-  useEffect(() => {
-    if (!linkDsv || chooserShown.current) return
-    if (!collab.available || collab.remote === null || !skjemaInfo?.nettskjemaInfo) return
-    if (currentDsv !== linkDsv) return
-    if ((skjemaInfo?.datasetCandidates || []).length > 1) setDatasetChosen(true)    // the link named the dataset: nothing left to choose
-    chooserShown.current = true
-    openSourceChooser()
-  }, [linkDsv, collab.available, collab.remote, skjemaInfo?.nettskjemaInfo, currentDsv])
-
-  // the address bar follows the dataset when the link named one and another dataset of the ticket is chosen later
-  useEffect(() => {
-    if (!linkDsv || !DATASET_VERSION_ID.test(currentDsv) || currentDsv === linkDsv) return
-    restoreWizardUrl({ ticket: skjemaInfo?.ticketNumber, datasetVersionId: currentDsv })
-  }, [currentDsv])
 
   const applyKgContent = async (payload, prefer) => {
     const dataTypes = await loadDataTypes()
@@ -719,28 +695,50 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     return { added, changed }
   }
 
-  const applySource = async () => {
-    if (!sourceChoice || sourceBusy) return
-    setSourceBusy(true)
+  // The form is prefilled once per page load, in this order: the curation request (already in the form), then the draft
+  // of the Collab drive (it replaces the curation request where it has a value), then the Knowledge Graph (it comes
+  // first: it replaces both where it has a value, because a curator may have corrected it). Nothing is written to the
+  // Knowledge Graph by loading.
+  const runAutoLoad = async () => {
+    setLoadState({ status: 'loading' })
     try {
-      if (sourceChoice === 'draft') { setSourceOpen(false); await loadFromCollab(); return }
-      if (sourceChoice === 'both') {
+      if (draftExists && !draftApplied.current) {
         const parsed = await collab.load()
         figuresToApply.current = await collab.loadFigures().catch(() => null)
-        if (!(await applyParsed(parsed))) { message.error('The reference data from the server is not available yet. Please try again in a moment.'); return }
+        if (!(await applyParsed(parsed))) throw new Error('The reference data from the server is not available yet. Please try again in a moment.')
+        draftApplied.current = true
       }
-      const { added, changed } = await applyKgContent(kg, 'kg')           // the Knowledge Graph comes first
-      if (changed && sourceChoice === 'both') setEditTick((t) => t + 1)      // the draft takes over what came from the Knowledge Graph (automatic saving)
-      message.success(changed ? `Taken from the Knowledge Graph: ${describeAdded(added)}.` : 'The Knowledge Graph had nothing to add to the form.', 8)
-      // only the Knowledge Graph was loaded and no draft exists yet: suggest keeping what was loaded in the Collab drive
-      if (!draftExists && collab.available) setSuggestSave(true)
-      setSourceOpen(false)
     } catch (e) {
-      message.error(e.message)
-    } finally {
-      setSourceBusy(false)
+      setLoadState({ status: 'error', error: e.message })
+      return
+    }
+    try {
+      const body = await fetchKg()
+      const { changed } = await applyKgContent(body, 'kg')
+      if (changed || draftApplied.current) setEditTick((t) => t + 1)     // the copy in the Collab drive follows what was loaded (automatic saving)
+      setLoadState({ status: 'done' })
+    } catch (e) {
+      setLoadState({ status: 'partial', error: e.message })
     }
   }
+
+  useEffect(() => {
+    if (autoLoaded.current) return
+    if (!DATASET_VERSION_ID.test(currentDsv) || !skjemaInfo?.nettskjemaInfo) return
+    if ((skjemaInfo?.datasetCandidates || []).length > 1 && !datasetChosen) {
+      if (linkDsv && currentDsv === linkDsv) setDatasetChosen(true)      // the link named the dataset: nothing left to choose
+      return                                                             // several datasets: wait until one is chosen
+    }
+    if (collab.available && (collab.remote === null || collab.remote.problem)) return   // wait for the check of the Collab drive
+    autoLoaded.current = true
+    runAutoLoad()
+  }, [currentDsv, linkDsv, collab.available, collab.remote, skjemaInfo?.nettskjemaInfo, datasetChosen])
+
+  // the address bar follows the dataset when the link named one and another dataset of the ticket is chosen later
+  useEffect(() => {
+    if (!linkDsv || !DATASET_VERSION_ID.test(currentDsv) || currentDsv === linkDsv) return
+    restoreWizardUrl({ ticket: skjemaInfo?.ticketNumber, datasetVersionId: currentDsv })
+  }, [currentDsv])
 
   const downloadJson = async () => {
     const payload = await mapDataset1OptionsToIds(formDataRef.current)
@@ -815,7 +813,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
           if (collab.paused) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Nothing is saved yet. Automatic saving in the Collab drive starts after you choose the dataset in the box above. You can click Download draft meanwhile.</> }
           else if (collab.remote?.problem) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Could not check the Collab drive for an earlier draft yet ({collab.remote.problem}). Trying again; automatic saving waits until this works. You can click Download draft meanwhile.</> }
           else if (collab.status === 'error') { icon = <WarningFilled style={{ color: '#cf1322' }} />; text = <span style={{ color: '#cf1322' }}>Not saved in the Collab drive: {collab.error} Your answers are still in this page; click Download draft to be safe.</span> }
-          else if (collab.pending) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Automatic saving is paused until you decide what to do with the draft that is already saved in the Collab drive (see below).</> }
+          else if (collab.pending) { icon = <WarningFilled style={{ color: '#faad14' }} />; text = <>Automatic saving is paused: the copy that is already saved in the Collab drive has not been loaded yet (see below).</> }
           else if (collab.status === 'saving') { icon = <LoadingOutlined />; text = <>Saving in the Collab drive…</> }
           else if (collab.unsaved) { icon = <LoadingOutlined />; text = <>Changes not saved yet. They will be saved automatically within {every}.</> }
           else if (collab.savedAt) { icon = <CheckCircleFilled style={{ color: '#52c41a' }} />; text = <>All changes are saved in the Collab drive (last saved {collab.savedAt.toLocaleTimeString()}, with figures and tables).</> }
@@ -866,16 +864,6 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
                   {on && collab.unsaved && (
                     <Button size="small" onClick={collab.saveNow} title="Save the copy in the Collab drive now">Save now</Button>
                   )}
-                  <Button size="small" onClick={openSourceChooser}
-                    title="Read what the Knowledge Graph already holds for this dataset version (its collab space) and add it to the form">
-                    Load from Knowledge Graph
-                  </Button>
-                  {collab.remote?.exists && (
-                    <Button size="small" onClick={loadFromCollab}
-                      title={collab.remote.mtime ? `Saved ${new Date(collab.remote.mtime).toLocaleString()}` : 'Open the draft saved in the Collab drive'}>
-                      Load from Collab
-                    </Button>
-                  )}
                 </>
               )}
               <Button size="small" type={!on && dirty ? 'primary' : 'default'} onClick={downloadJson}
@@ -894,16 +882,16 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
       })()}
 
       {skjemaInfo?.urlTicketUnavailable && !!skjemaInfo?.datasetVersionId && !ticketNoteDone && (
-        <Alert type="warning" showIcon closable style={{ margin: '4px 16px' }}
+        <Alert type="warning" showIcon closable onClose={() => setTicketNoteDone(true)} style={{ margin: '4px 16px' }}
           message="The ticket could not be read"
-          description="The ticket system (Zammad) does not answer, so the information from the Nettskjema form is not loaded. The wizard works from the dataset version in the link." />
+          description="The ticket system (Zammad) does not answer, so the information from your curation request is not loaded. The wizard works from the dataset version in the link." />
       )}
 
       <Modal open={!!skjemaInfo?.urlTicketUnavailable && !skjemaInfo?.datasetVersionId && !ticketNoteDone}
         title="The ticket system (Zammad) is not available"
         onCancel={() => setTicketNoteDone(true)}
         footer={[<Button key="ok" type="primary" onClick={() => setTicketNoteDone(true)}>I understand</Button>]}>
-        <p>Ticket {skjemaInfo?.nettskjemaInfo?.ticketNumber || ''} could not be read, so the wizard cannot be prefilled from your Nettskjema form, and it does not know the dataset of your ticket.</p>
+        <p>Ticket {skjemaInfo?.nettskjemaInfo?.ticketNumber || ''} could not be read, so the wizard cannot be prefilled from your curation request, and it does not know the dataset of your ticket.</p>
         <p>This means that <b>no draft can be saved</b> in the Collab drive, nothing can be loaded from the Knowledge Graph and nothing can be uploaded. Your answers are kept only in this page.</p>
         <p>You can fill in the form and keep your work with <b>Download draft</b> (and continue later with <b>Import draft</b>). Please try again later, or open the wizard with a link that also contains the dataset version (…&amp;DatasetVersionUUID=…).</p>
       </Modal>
@@ -914,77 +902,38 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
           description="The link named a dataset version that the ticket does not cover, so the dataset of the ticket is used. If you meant another dataset, open the link with only the dataset version (DatasetVersionUUID) or with a ticket that covers it." />
       )}
 
-      {suggestSave && collab.available && !collab.pending && (
-        <Alert type="info" showIcon closable onClose={() => setSuggestSave(false)} style={{ margin: '4px 16px' }}
-          message="Keep what was loaded as a draft in the Collab drive?"
-          description={<>
-            The content of the Knowledge Graph is in the form now, but nothing is saved yet. A draft in the Collab drive of this dataset lets you continue later, also on another computer.{' '}
-            <Button size="small" type="primary" onClick={() => { setSuggestSave(false); collab.enable() }}>Save a draft now</Button>{' '}
-            <Button size="small" onClick={() => setSuggestSave(false)}>Not now</Button>
-          </>} />
+      {loadState.status === 'loading' && (
+        <Alert type="info" showIcon icon={<LoadingOutlined />} style={{ margin: '4px 16px' }}
+          message="Loading what is already known about this dataset…" />
       )}
 
-      {collab.pending && (
+      {loadState.status === 'done' && !collab.pending && (
+        <Alert type="info" showIcon closable style={{ margin: '4px 16px' }}
+          message="The form is prefilled"
+          description="The form is prefilled from your curation request and from the information that you submitted before. Please check it, add or change what is missing or wrong, and submit the form at the end." />
+      )}
+
+      {loadState.status === 'partial' && (
         <Alert type="warning" showIcon style={{ margin: '4px 16px' }}
-          message="A draft is already saved in the Collab drive of this dataset"
+          message="Part of the information could not be loaded"
           description={<>
-            It was saved {collab.remote?.mtime ? new Date(collab.remote.mtime).toLocaleString() : 'earlier'}. Automatic saving is paused so that it is not overwritten by what is in the form now. Choose one:
-            <ul style={{ margin: '6px 0', paddingLeft: 18 }}>
-              <li><b>Load the saved draft</b>: continue from the draft (to also take the Knowledge Graph content, use Load from Knowledge Graph and choose both).</li>
-              <li><b>Replace the saved draft with this form</b>: keep what is in the form now (empty, or loaded from the Knowledge Graph) and save it over the draft.</li>
-            </ul>
-            <Button size="small" type="primary" onClick={loadFromCollab}>Load the saved draft</Button>{' '}
-            <Button size="small" onClick={() => collab.resolve()} title="Keep working here; the saved draft will be replaced by what is in the form">Replace the saved draft with this form</Button>
+            {loadState.error} The form is prefilled from your curation request{draftApplied.current ? ' and your saved answers' : ''} only. Please check it and add what is missing.{' '}
+            <Button size="small" onClick={runAutoLoad}>Try again</Button>
           </>} />
       )}
 
-      {/* ── What to load: the draft of the Collab drive and / or the content of the Knowledge Graph ───── */}
-      <Modal
-        open={sourceOpen}
-        title="Load existing information"
-        width={640}
-        maskClosable={false}
-        onCancel={() => setSourceOpen(false)}
-        footer={[
-          <Button key="skip" onClick={() => setSourceOpen(false)}>Start without loading</Button>,
-          <Button key="load" type="primary" disabled={!sourceChoice || kg.status === 'loading'} loading={sourceBusy} onClick={applySource}>Load</Button>,
-        ]}
-      >
-        <p style={{ marginTop: 0, fontSize: 13, color: '#555' }}>
-          Dataset version <code>{currentDsv}</code>. Choose what to put into the form. Nothing is written to the Knowledge Graph by loading.
-        </p>
-        <div style={{ border: '1px solid #e8e8e8', borderRadius: 6, padding: '8px 12px', marginBottom: 8 }}>
-          <b>Draft in the Collab drive</b><br />
-          {draftExists
-            ? <Text style={{ fontSize: 13 }}>A draft saved {collab.remote?.mtime ? new Date(collab.remote.mtime).toLocaleString() : 'earlier'} was found.</Text>
-            : <Text type="secondary" style={{ fontSize: 13 }}>No draft was found{collab.remote?.problem ? ` (the check failed: ${collab.remote.problem})` : ''}.</Text>}
-        </div>
-        <div style={{ border: '1px solid #e8e8e8', borderRadius: 6, padding: '8px 12px', marginBottom: 12 }}>
-          <b>Knowledge Graph: the dataset version and its collab space</b><br />
-          {kg.status === 'loading' && <span><Spin size="small" /> <Text style={{ fontSize: 13 }}>Reading the Knowledge Graph…</Text></span>}
-          {kg.status === 'error' && (
-            <span style={{ fontSize: 13, color: '#cf1322' }}>{kg.error}{' '}<Button size="small" onClick={fetchKg}>Try again</Button></span>
-          )}
-          {kg.status === 'ready' && !kgHasContent && <Text type="secondary" style={{ fontSize: 13 }}>Nothing is stored yet for this dataset version.</Text>}
-          {kg.status === 'ready' && kgHasContent && (
-            <>
-              <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                {(kg.summary || []).map((line, i) => <li key={i}><Text style={{ fontSize: 13 }}>{line}</Text></li>)}
-              </ul>
-              {(kg.notes || []).map((n, i) => <div key={i} style={{ fontSize: 12, color: '#ad6800', marginTop: 4 }}>{n}.</div>)}
-            </>
-          )}
-        </div>
-        {(draftExists || kgHasContent) ? (
-          <Radio.Group value={sourceChoice} onChange={(e) => setSourceChoice(e.target.value)} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {draftExists && kgHasContent && <Radio value="both"><b>The Knowledge Graph first, plus what is only in the draft</b> (recommended): everything that is in the Knowledge Graph is loaded and wins where it has a value, because a curator may have corrected it. What only the draft or the Nettskjema answer has is added. Entries are matched by their Knowledge Graph id, so nothing is created twice. The draft in the Collab drive is updated to match.</Radio>}
-            {draftExists && <Radio value="draft">The draft of the Collab drive only (you see what it contains first)</Radio>}
-            {kgHasContent && !draftExists && <Radio value="kg">The Knowledge Graph</Radio>}
-          </Radio.Group>
-        ) : kg.status !== 'loading' && kg.status !== 'idle' ? (
-          <Text type="secondary" style={{ fontSize: 13 }}>There is nothing to load yet. Fill in the form as usual.</Text>
-        ) : null}
-      </Modal>
+      {collab.pending && loadState.status !== 'loading' && (
+        <Alert type="warning" showIcon style={{ margin: '4px 16px' }}
+          message="Your saved answers could not be loaded"
+          description={<>
+            {loadState.error ? `${loadState.error} ` : ''}Automatic saving is paused so that the answers saved in the Collab drive (saved {collab.remote?.mtime ? new Date(collab.remote.mtime).toLocaleString() : 'earlier'}) are not overwritten.{' '}
+            <Button size="small" type="primary" onClick={runAutoLoad}>Try again</Button>{' '}
+            <Popconfirm title="Replace the saved answers with this form?" description="What is only in the saved answers is lost. Use Download draft first if you want a copy."
+              okText="Replace" cancelText="Cancel" onConfirm={() => collab.resolve()}>
+              <Button size="small" danger>Discard the saved answers and start with this form</Button>
+            </Popconfirm>
+          </>} />
+      )}
 
       {/* ── Import preview modal ─────────────────────────────────────────── */}
       <Modal
@@ -1047,7 +996,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
             uploadpythonKG={savePythonKG}
             saveJsonToDrive={saveJsonToDrive}
             saveJsonToZammad={saveJsonToZammad}
-            saveDocxToZammad={saveDocxToZammad}
+            sendDescriptor={sendDescriptor}
             downloadDocx={downloadDocx}
             dataDescriptorEnabled={DATA_DESCRIPTOR_ENABLED}
             getTicketId={getTicketId}

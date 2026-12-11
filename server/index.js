@@ -25,7 +25,7 @@ const PORT = process.env.PORT_SERVER || 4000
 const app = express()
 
 app.use(rejectBrotliBody)   // before the body is read (see rejectCompressedBody.js)
-app.use(express.json({ limit: '10mb' }))
+app.use(express.json({ limit: '30mb' }))
 // Request log: only API calls (not pages or static files), without query strings except a few ids.
 // Never the OAuth "code"/"state" of the login redirect. Routine reference-data and keep-alive calls are debug only.
 const QUIET_PATHS = ['/api/auth/keepalive', '/api/kginfo/', '/api/subjects/']

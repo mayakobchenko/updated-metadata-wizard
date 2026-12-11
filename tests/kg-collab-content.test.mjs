@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 process.env.KG_CORE_API = 'http://kg.test/v3/instances'
-const { fetchCollabContent, KgReadError } = await import('../server/KG_utils/kgCollabContent.js')
+const { fetchCollabContent, KgReadError, _bulkReset } = await import('../server/KG_utils/kgCollabContent.js')
 
 const V = 'https://openminds.om-i.org/props/'
 const T = 'https://openminds.om-i.org/types/'
@@ -27,10 +27,17 @@ const db = [
 ]
 const calls = []
 
-function fakeFetch({ deny = null } = {}) {
-  return async (url) => {
-    const u = new URL(url); calls.push(u.pathname + u.search)
+function fakeFetch({ deny = null, bulk = 'ok' } = {}) {
+  return async (url, init = {}) => {
+    const u = new URL(url); calls.push(`${init.method || 'GET'} ${u.pathname}${u.search}`)
     const json = (status, body) => ({ status, ok: status < 400, json: async () => body })
+    if (u.pathname.endsWith('/instancesByIds')) {
+      if (bulk === 'missing') return json(404, {})
+      if (bulk === 'garbage') return json(200, { data: { something: 'else' } })
+      if (bulk === 'expired') return json(401, {})
+      const ids = JSON.parse(init.body)
+      return json(200, { data: Object.fromEntries(ids.map(i => { const x = db.find(d => d['@id'].endsWith(i)); return [i, x ? { data: x } : { error: { code: 404 } }] })) })
+    }
     if (deny && u.pathname.includes(deny)) return json(403, {})
     const m = u.pathname.match(/\/instances\/([0-9a-f-]{36})(\/neighbors)?$/)
     if (m && m[2]) return json(200, { data: { inbound: db.filter(x => (x[V + 'hasVersion'] || []).some(r => r['@id'].endsWith(m[1]))).map(x => ({ id: x['@id'].split('/').pop(), types: x['@type'] })) } })
@@ -55,6 +62,37 @@ test('reads the dataset version, the parent dataset, persons and the collab subj
   assert.equal(r.data.subjectMetadata.tissueSamples[0].linkedSubjectId, r.data.subjectMetadata.subjects[0].id)
   assert.equal(r.data.subjectMetadata.subjectGroups[0].name, 'G1')
   assert.ok(calls.some(c => c.includes(`space=${COLLAB}`)))
+})
+
+const singleReads = () => calls.filter(c => /^GET .*\/instances\/[0-9a-f-]{36}\?/.test(c))
+
+test('the persons, ORCIDs and other referenced instances are read in bulk, not one by one', async () => {
+  _bulkReset(); calls.length = 0
+  globalThis.fetch = fakeFetch()
+  const r = await fetchCollabContent('tok', DSV)
+  assert.equal(r.data.custodian.orcid, '0000-0001-0000-0000')
+  assert.ok(calls.some(c => c.startsWith('POST') && c.includes('/instancesByIds?stage=IN_PROGRESS')))
+  assert.equal(singleReads().length, 2, 'only the dataset version and the parent dataset are read singly')
+})
+
+test('when the bulk read does not work every instance is read one by one, with the same result', async () => {
+  for (const bulk of ['missing', 'garbage']) {
+    _bulkReset(); calls.length = 0
+    globalThis.fetch = fakeFetch({ bulk })
+    const r = await fetchCollabContent('tok', DSV)
+    assert.equal(r.data.custodian.orcid, '0000-0001-0000-0000', bulk)
+    assert.equal(r.data.subjectMetadata.subjects[0].states[0].age, '5')
+    assert.ok(singleReads().length > 2, bulk)
+    const before = calls.filter(c => c.startsWith('POST')).length
+    await fetchCollabContent('tok', DSV)
+    assert.equal(calls.filter(c => c.startsWith('POST')).length, before, 'the bulk read is not tried again at once')
+  }
+})
+
+test('an ended login in the bulk read is reported as such', async () => {
+  _bulkReset()
+  globalThis.fetch = fakeFetch({ bulk: 'expired' })
+  await assert.rejects(() => fetchCollabContent('tok', DSV), (e) => e instanceof KgReadError && e.code === 'SESSION_EXPIRED')
 })
 
 test('an unknown dataset version is a clear error', async () => {

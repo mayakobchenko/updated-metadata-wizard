@@ -7,7 +7,7 @@
 //     carry the @id of a Knowledge Graph instance (`kgId`, see server/KG_utils/kgContentToForm.js) are matched by that
 //     @id first, so a subject renamed in the draft is still the same entry as its Knowledge Graph copy.
 // With { prefer: 'kg' } the Knowledge Graph comes first (the default of the wizard): it wins where it has a value, because a
-// curator may have changed it since the first submission. What only the form has (a draft, the Nettskjema answer, what the
+// curator may have changed it since the first submission. What only the form has (a draft, the curation request answer, what the
 // person typed) is added: empty fields are filled, entries the Knowledge Graph does not have stay and are created on the next
 // submission. Entries are matched by the @id of their Knowledge Graph instance (`kgId`), else by name / ID, and a match
 // gets the `kgId`, so from then on the draft tracks the instance and nothing is created twice. Local ids (`id`, the links

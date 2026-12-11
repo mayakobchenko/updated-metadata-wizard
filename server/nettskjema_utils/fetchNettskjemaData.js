@@ -17,7 +17,7 @@ export async function fetchSubmission(submissionId, tokenNettskjema) {
           } 
         return submissionData;
     } catch (error) {
-        throw new Error(`Failed to fetch submission data from nettskjema api: ${error.message}`);
+        throw new Error(`Failed to fetch submission data from the curation request api: ${error.message}`);
     }
 }
 
@@ -30,10 +30,10 @@ export async function fetchAnswers(submissionData, skjemaField) {
             throw new Error("Invalid submission data or missing answers field")} 
         const answersData = submissionData['answers']
         result = answersData.find(item => item.elementId === skjemaFieldId)
-        if (!result) {throw new Error("Answer not found in nettskjema")}
+        if (!result) {throw new Error("Answer not found in the curation request")}
         if (result['elementType'] === 'QUESTION_MULTILINE') {answer = result['textAnswer']}
         return answer
-    } catch (error) {throw new Error(`Problem fetching answers from nettskjema:: ${error.message}`)}   
+    } catch (error) {throw new Error(`Problem fetching answers from the curation request: ${error.message}`)}   
 }
 
 export async function fetchPosition(extractedSubmissionId, tokenNettskjema, positionAnswerCode) {
@@ -47,7 +47,7 @@ export async function fetchPosition(extractedSubmissionId, tokenNettskjema, posi
             }
         });
         if (!response.ok) {
-            throw new Error(`Failed to connect to nettskjema definition endpoint: ${response.status}`);
+            throw new Error(`Failed to connect to the curation request definition endpoint: ${response.status}`);
         }
         const submissionData = await response.json();
         const positionIds = submissionData["elements"].find(d => d["elementId"]===positionElementId);
@@ -63,6 +63,6 @@ export async function fetchPosition(extractedSubmissionId, tokenNettskjema, posi
     
         return positionAnswer;
     }catch(error) {
-        throw new Error(`Problem fetching from nettskjema definition endpoint: ${error.message}`);
+        throw new Error(`Problem fetching from the curation request definition endpoint: ${error.message}`);
     }
 }

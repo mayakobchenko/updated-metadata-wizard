@@ -12,23 +12,21 @@ This page answers two questions that curators ask:
 
 ## How the form is filled when the wizard opens
 
-The wizard can combine three sources:
+When the wizard opens for a dataset, it fills the form once, automatically and without asking, from three sources, in this order:
 
-| Source | What it is |
-|---|---|
-| The Nettskjema answer | what the data provider first submitted (through the Zammad ticket) |
-| The draft | the JSON file the wizard saves in the Collab drive; the data provider and the wizard save it automatically |
-| The Knowledge Graph | everything that is in the collab space of the dataset version: the dataset version, its dataset, persons, subjects with their states, subject groups, tissue samples and collections |
+1. **The curation request answer**: what the data provider first submitted (through the Zammad ticket).
+2. **The draft**: the JSON file the wizard saves in the Collab drive. It replaces the curation request answer where it has a value.
+3. **The Knowledge Graph**: everything that is in the collab space of the dataset version (the dataset version, its dataset, persons, subjects with their states, subject groups, tissue samples and collections). It replaces both where it has a value.
 
-The default choice, **"The Knowledge Graph first, plus what is only in the draft"**, works like this:
+There is no choice to make: the user sees a short note that the form is prefilled, checks it, adds or changes what is missing and submits at the end. Draft files can still be imported by hand with *Import draft*. The loading works like this:
 
-- **The KG wins where it has a value.** A curator may have corrected a title, a technique or a subject's age after the first submission; the draft or the Nettskjema answer does not overwrite that.
-- **What the KG does not have is kept.** Fields that are empty in the KG are filled from the draft or the Nettskjema answer (for example e-mail addresses and affiliations of people, which the KG does not hold in a form the wizard can read back).
+- **The KG wins where it has a value.** A curator may have corrected a title, a technique or a subject's age after the first submission; the draft or the curation request answer does not overwrite that.
+- **What the KG does not have is kept.** Fields that are empty in the KG are filled from the draft or the curation request answer (for example e-mail addresses and affiliations of people, which the KG does not hold in a form the wizard can read back).
 - **Lists of plain values** (techniques, data types, experimental approaches, preparation designs, study targets, ...) are taken from the KG as a whole when the KG has any. The list of the draft is only used when the KG has none. A technique that is in the draft but not in the KG is therefore not kept; one that a curator added in the KG is.
 - **Entries** (authors, other contributors, subjects, states, groups, tissue samples, collections) are matched with their KG instance. An entry that is only in the draft stays in the form and is created in the KG at the next submission. An entry that is only in the KG is added to the form.
 - **The draft is updated.** When the KG changed anything in the form, the automatic saving writes the result to the draft in the Collab drive.
 
-The other choices are *the draft only* (you see what it contains first) and, only when no draft exists yet, *the Knowledge Graph*. When a draft exists, the Knowledge Graph is never loaded without it, so that what is only in the draft (information that is not in the KG) is not lost.
+If the saved draft cannot be loaded, automatic saving stays paused so that the draft is not overwritten, and the user can try again or discard it. If the KG cannot be read, the form is prefilled from the curation request and the draft only, and the user can try again.
 
 ## How entries are tracked: the KG id
 
@@ -63,6 +61,10 @@ The form remembers every KG instance it has held, loaded from the KG or written 
 - **The deletion cannot be undone** in the wizard. The confirmation says so; download the draft first if a copy is wanted.
 
 The submission result lists what was deleted, what was kept and why, and what was unlinked.
+
+## What *Submit* also does with the data descriptor
+
+When the Data Descriptor step is complete (summary, methods, usage notes and authors), *Submit* also makes the Word file and a PDF of it. Both go to the top folder of the dataset's Collab drive (`data_descriptor.docx` and `data_descriptor.pdf`, replaced at every submission) and are attached to the ticket. If the descriptor is not complete, the submission result says that it was not sent. The PDF is a plain rendition of the same text (headings, paragraphs, lists, tables, figures with captions), not a copy of the Word layout.
 
 ## Known limits
 
