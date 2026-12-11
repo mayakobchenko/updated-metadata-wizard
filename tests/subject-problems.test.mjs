@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { subjectProblems, missingRequired } from '../src/components/requiredFields.js'
+import { subjectProblems, missingRequired, withoutBlankSpecimens } from '../src/components/requiredFields.js'
 const state = (o = {}) => ({ ageCategory: 'a', subjectAttribute: ['x'], ...o })
 const sub = (o = {}) => ({ id: 1, species: 's', states: [state()], ...o })
 test('complete subjects: no problems', () => assert.deepEqual(subjectProblems({ subjects: [sub(), sub({ id: 2 })] }), []))
@@ -15,6 +15,26 @@ test('a tissue sample without link, type or origin', () => {
   const p = subjectProblems({ subjects: [sub()], tissueSamples: [{ id: 5, states: [{ tissueSampleAttribute: ['t'] }] }] })
   assert.ok(p.some(x => /without a type/.test(x)) && p.some(x => /without an origin/.test(x)) && p.some(x => /not linked/.test(x)))
 })
+const blankState = () => ({ id: 9, age: '', ageUnit: '', tissueSampleAttribute: [], additionalRemarks: '' })
+const blankSample = () => ({ id: 8, sampleID: '', type: '', origin: '', pathology: [], linkedSubjectId: null, states: [blankState()] })
+const blankCollection = () => ({ id: 7, collectionID: '', additionalRemarks: '', linkedSubjectId: null, collectionState: { attribute: [], ageMin: '' }, samples: [blankSample()] })
+
+test('an empty row or collection (left after removing everything) is not checked and not submitted', () => {
+  const sm = { subjects: [sub()], tissueSamples: [blankSample()], tissueCollections: [blankCollection()] }
+  assert.deepEqual(subjectProblems(sm), [])
+  const cleaned = withoutBlankSpecimens(sm)
+  assert.deepEqual([cleaned.tissueSamples, cleaned.tissueCollections], [[], []])
+})
+
+test('a collection or sample with anything entered, or from the KG, is still checked and kept', () => {
+  const named = { ...blankCollection(), collectionID: 'C1' }
+  const fromKg = { ...blankSample(), kgId: 'K/1' }
+  const sm = { subjects: [sub()], tissueSamples: [fromKg], tissueCollections: [named] }
+  assert.equal(withoutBlankSpecimens(sm).tissueCollections.length, 1)
+  assert.equal(withoutBlankSpecimens(sm).tissueSamples.length, 1)
+  assert.ok(subjectProblems(sm).some(x => /not linked to a subject \(Tissue Samples tab\)/.test(x)))
+})
+
 test('missingRequired: complete subjects do not block a draft that was never opened in the Subjects step', () => {
   const d = { experiments: { subjectschoice: 'Yes' }, subjectMetadata: { subjects: [sub()] } }
   assert.ok(!missingRequired(d, { subjectsDone: false }).some(x => x.title === 'Subjects'))
