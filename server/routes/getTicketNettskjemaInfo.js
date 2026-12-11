@@ -236,7 +236,7 @@ async function getZammadInfo(req, res) {
     }
 
     return res.status(200).json({
-      message:         `Nettskjema id: ${submissionId}; Dataset Version id: ${datasetVersionId}`,
+      message:         `Submission id: ${submissionId}; Dataset Version id: ${datasetVersionId}`,
       submissionId:    submissionId,
       datasetVersionId: datasetVersionId,
       datasetCandidates: datasetCandidates,   // every dataset named in the ticket: [{ id, title }]
@@ -257,7 +257,7 @@ async function getNettskjemaInfo(req, res) {
   try {
     const submissionId = req.query.NettskjemaId
     if (!submissionId) {
-      return res.status(400).json({ error: 'NettskjemaId query param is required' })
+      return res.status(400).json({ error: 'The submission id (NettskjemaId) query param is required' })
     }
 
     // ── get Nettskjema OAuth token ────────────────────────────────────────────
@@ -271,12 +271,12 @@ async function getNettskjemaInfo(req, res) {
       body: new URLSearchParams({ grant_type: 'client_credentials' }).toString()
     })
     if (!tokenResp.ok) {
-      throw new Error(`Error fetching Nettskjema token: ${tokenResp.status}`)
+      throw new Error(`Error fetching the curation request token: ${tokenResp.status}`)
     }
     const tokenData      = await tokenResp.json()
     const nettskjemaToken = tokenData.access_token
     if (!nettskjemaToken) {
-      throw new Error('Nettskjema token not received.')
+      throw new Error('The curation request token was not received.')
     }
 
     // ── fetch submission ──────────────────────────────────────────────────────
@@ -564,9 +564,9 @@ async function saveDocxToTicket(req, res) {
         if (t.ok) ticketNumber = (await t.json()).number || null
       } catch (e) { logger.warn(`Could not read the data descriptor article back from Zammad: ${e.message}`) }
       logger.info(`Data descriptor saved to Zammad ticket ${ticketNumber || ticketId} (article ${responseData.id}, attachments: ${attachments})`)
-      if (attachments === 0) {
+      if (attachments !== null && attachments < 1) {
         logger.error(`Zammad accepted article ${responseData.id} but it has NO attachment (ticket ${ticketId})`)
-        return res.status(502).json({ error: 'The ticket system accepted the note but the Word file is not attached to it.' })
+        return res.status(502).json({ error: 'The ticket system accepted the note but the data descriptor files are not attached to it.' })
       }
       return res.status(200).json({ success: true, articleId: responseData.id, ticketId, ticketNumber, filename, sizeKb: Math.round(buf.length / 1024) })
     }

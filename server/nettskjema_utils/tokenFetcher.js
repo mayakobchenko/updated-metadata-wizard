@@ -23,11 +23,11 @@ export async function fetchTokenNettskjema() {
         });
         const data = await response.json()
         if (!response.ok) {
-            throw new Error(data.error || 'Failed to retrieve nettskjema token')
+            throw new Error(data.error || 'Failed to retrieve the curation request token')
         }
         const nettskjema_token = data.access_token
         return nettskjema_token
     } catch (error) {
-        throw new Error(`Failed to fetch nettskjema token: ${error.message}`)
+        throw new Error(`Failed to fetch the curation request token: ${error.message}`)
     }
 }

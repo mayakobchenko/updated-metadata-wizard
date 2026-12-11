@@ -50,6 +50,23 @@ router.post('/draft/save', (req, res) => {
   return guard(req, res, req.body?.datasetVersionId, (t, id) => saveDraft(t, id, JSON.stringify(payload, null, 2)))
 })
 
+// The data descriptor (Word) in the top folder of the dataset's Collab drive, where the curators and the
+// curation validator look for it. Each submission replaces the file.
+const DD_NAME = 'data_descriptor_wizard_form.docx'
+const DD_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const MAX_DD_BYTES = 12 * 1024 * 1024
+router.post('/descriptor', (req, res) => {
+  const { datasetVersionId, docxBase64 } = req.body || {}
+  if (typeof docxBase64 !== 'string' || !docxBase64) return res.status(400).json({ code: 'BAD_FILE', error: 'There is no data descriptor to save.' })
+  const buf = Buffer.from(docxBase64, 'base64')
+  if (buf.length < 1000 || buf[0] !== 0x50 || buf[1] !== 0x4b) return res.status(400).json({ code: 'BAD_FILE', error: 'The Word file is not valid.' })
+  if (buf.length > MAX_DD_BYTES) return res.status(413).json({ code: 'TOO_LARGE', error: 'The Word file is too large.' })
+  return guard(req, res, datasetVersionId, async (t, id) => {
+    await putFile(t, id, '/', DD_NAME, buf, DD_MIME)
+    return { saved: [DD_NAME] }
+  })
+})
+
 // Figures and tables: images as separate files in /metadata_wizard_draft_files/, the rest in figures.json there.
 const FID = /^[A-Za-z0-9]{1,40}$/
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg' }

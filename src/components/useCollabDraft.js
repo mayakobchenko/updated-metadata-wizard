@@ -9,7 +9,7 @@ import { getFigures, setFigures } from './figuresStore'
 // A draft that is already in the drive is never overwritten before the person has loaded it or chosen to start fresh.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const INTERVAL_OPTIONS = [30, 60, 120, 300]    // seconds between automatic saves
-export const DEFAULT_INTERVAL = 300   // 5 minutes
+export const DEFAULT_INTERVAL = 30    // 30 seconds
 export const intervalLabel = (sec) => (sec < 60 ? `${sec} seconds` : sec === 60 ? '1 minute' : `${sec / 60} minutes`)
 const STOP_CODES = ['NO_LIBRARY', 'NO_WRITE', 'NO_DRIVE_ACCESS', 'SESSION_EXPIRED', 'BAD_ID']
 
@@ -132,7 +132,7 @@ export default function useCollabDraft({ datasetVersionId, getPayload, editTick,
 
   const saveNow = useCallback(async () => {
     if (!valid || pausedRef.current) return        // several datasets in the ticket and none chosen yet: nothing is written
-    if (busy.current) { again.current = true; return }
+    if (busy.current) { again.current = true; return true }      // a save is running; one more follows with the latest state
     busy.current = true; setStatus('saving'); setError('')
     clearTimeout(timer.current); timer.current = null      // a save is running, no extra one is planned
     const tickAtStart = tickRef.current
@@ -147,13 +147,15 @@ export default function useCollabDraft({ datasetVersionId, getPayload, editTick,
       const r = await post('/api/drive/draft/save', { datasetVersionId, payload })
       await syncFigures()
       setSavedAt(new Date(r.savedAt)); setStatus('saved'); setResolved(true)
-      setRemote({ exists: true, mtime: r.savedAt })
+      setRemote((prev) => ({ ...(prev || {}), exists: true, mtime: r.savedAt }))
       savedTickRef.current = tickAtStart; setSavedTick(tickAtStart)
       if (tickRef.current === tickAtStart) onSavedRef.current?.()
+      return true
     } catch (e) {
       setStatus('error'); setError(e.message)
       if (STOP_CODES.includes(e.code)) setEnabled(false)    // the person must act; the bar shows why
       else timer.current = setTimeout(() => { timer.current = null; saveNow() }, Math.max(intervalRef.current, 30) * 1000)   // try again
+      return false
     } finally {
       busy.current = false
       if (again.current) { again.current = false; saveNow() }

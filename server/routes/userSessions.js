@@ -1,7 +1,6 @@
 // Per-login storage of the user's OWN EBRAINS access token (server side only,
 // in memory, never sent to the browser). The browser only gets an opaque,
-// HttpOnly session cookie. Used to call data-proxy as the logged-in user —
-// unlike tokenManager.js, which holds one shared token for background KG work.
+// HttpOnly session cookie. Used to call data-proxy as the logged-in user.
 import crypto from 'crypto'
 
 const TOKEN_ENDPOINT = 'https://iam.ebrains.eu/auth/realms/hbp/protocol/openid-connect/token'

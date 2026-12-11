@@ -1,7 +1,6 @@
 import express from 'express'
 import dotenv from 'dotenv'
 import crypto from 'crypto'
-import tokenFunctions from './tokenManager.js'
 import { createUserSession, getUserAccessToken, setSessionUser, getSessionUser, destroyUserSession } from './userSessions.js'
 import logger from '../logger.js'
 dotenv.config()
@@ -228,13 +227,6 @@ async function getToken(req, res) {
     const { access_token, id_token, expires_in, refresh_token, refresh_expires_in } = tokenData
 
     logger.debug(`Token received — expires in ${expires_in}s`)
-
-    // ── store token for background KG fetches ─────────────────────────────────
-    tokenFunctions.setAccessToken(
-      clientId, clientSecret,
-      access_token, expires_in,
-      refresh_token, refresh_expires_in
-    )
 
     // the user's own token, kept server-side behind an HttpOnly cookie (used for read-only bucket listing)
     const sid = createUserSession(req, res, tokenData)

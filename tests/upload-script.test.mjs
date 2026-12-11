@@ -321,7 +321,7 @@ test('groups and collections: patched by @id, their state keeps its label, other
   const { byId, writes } = runUpload({
     form: { subjectMetadata: {
       subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: loaded([11, 'Patients state']), name: 'Patients',
-        groupState: { kgId: KG + uuid(11), lookupLabel: 'Patients state', ageMin: '3' }, subjects: [] }],
+        groupState: { kgId: KG + uuid(11), lookupLabel: 'Patients state', ageMin: '3', ageMinUnit: KG + uuid(90) }, subjects: [] }],
       tissueCollections: [{ id: 2, kgId: KG + uuid(20), loadedStates: loaded([21, 'slices state']), collectionID: 'slices',
         collectionState: { kgId: KG + uuid(21), lookupLabel: 'slices state', attribute: [KG + uuid(92)] }, samples: [] }],
     } },
@@ -340,6 +340,47 @@ test('groups and collections: patched by @id, their state keeps its label, other
   assert.equal(byId[uuid(21)][V + 'lookupLabel'], 'slices state')
   assert.deepEqual(linksOf(byId[uuid(10)]), [KG + uuid(11), KG + uuid(12)])
   assert.deepEqual(linksOf(byId[uuid(20)]), [KG + uuid(21)])
+})
+
+test('age and weight without a unit are not uploaded (no default unit)', { skip: noPython }, () => {
+  const { byId } = runUpload({
+    form: { subjectMetadata: {
+      subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: loaded([11, 'G state']), name: 'G',
+        groupState: { kgId: KG + uuid(11), lookupLabel: 'G state', ageMin: '3', ageMax: '9', ageMaxUnit: KG + uuid(90) }, subjects: [] }],
+      tissueCollections: [],
+    } },
+    instances: [
+      kgInstance(10, 'SubjectGroup', { lookupLabel: 'G', studiedState: [ref(11)] }),
+      kgInstance(11, 'SubjectGroupState', { lookupLabel: 'G state' }),
+    ],
+  })
+  const age = byId[uuid(11)][V + 'age']
+  assert.equal(age.maxValue, '9')
+  assert.equal(age.minValue, undefined)
+  assert.equal(age.minValueUnit, undefined)
+})
+
+test('what the person emptied in the form is removed in the KG, only after a clean prefill (PATCH null)', { skip: noPython }, () => {
+  const make = (kgLoadedOk) => runUpload({
+    form: { kgLoadedOk, dataset2: { homePage: '' }, subjectMetadata: {
+      subjectGroups: [{ id: 1, kgId: KG + uuid(10), loadedStates: loaded([11, 'G state']), name: 'G',
+        groupState: { kgId: KG + uuid(11), lookupLabel: 'G state' }, subjects: [] }],
+      tissueCollections: [],
+    } },
+    dsvProps: { homepage: { '@id': 'https://example.org' } },
+    instances: [
+      kgInstance(10, 'SubjectGroup', { lookupLabel: 'G', studiedState: [ref(11)], additionalRemarks: 'old remark' }),
+      kgInstance(11, 'SubjectGroupState', { lookupLabel: 'G state', age: { minValue: 3 } }),
+    ],
+  })
+  const on = make(true).byId
+  assert.equal(on[uuid(11)][V + 'age'], undefined)
+  assert.equal(on[uuid(10)][V + 'additionalRemarks'], undefined)
+  assert.equal(on[DSV][V + 'homepage'], undefined)
+  const off = make(false).byId
+  assert.deepEqual(off[uuid(11)][V + 'age'], { minValue: 3 })
+  assert.equal(off[uuid(10)][V + 'additionalRemarks'], 'old remark')
+  assert.ok(off[DSV][V + 'homepage'])
 })
 
 test('a tissue sample: patched by @id, a removed state unlinked and listed', { skip: noPython }, () => {

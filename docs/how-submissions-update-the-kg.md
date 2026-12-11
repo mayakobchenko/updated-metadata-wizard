@@ -12,23 +12,21 @@ This page answers two questions that curators ask:
 
 ## How the form is filled when the wizard opens
 
-The wizard can combine three sources:
+When the wizard opens for a dataset, it fills the form once, automatically and without asking, from three sources, in this order:
 
-| Source | What it is |
-|---|---|
-| The Nettskjema answer | what the data provider first submitted (through the Zammad ticket) |
-| The draft | the JSON file the wizard saves in the Collab drive; the data provider and the wizard save it automatically |
-| The Knowledge Graph | everything that is in the collab space of the dataset version: the dataset version, its dataset, persons, subjects with their states, subject groups, tissue samples and collections |
+1. **The curation request answer**: what the data provider first submitted (through the Zammad ticket).
+2. **The draft**: the JSON file the wizard saves in the Collab drive. It replaces the curation request answer where it has a value.
+3. **The Knowledge Graph**: everything that is in the collab space of the dataset version (the dataset version, its dataset, persons, subjects with their states, subject groups, tissue samples and collections). It replaces both where it has a value.
 
-The default choice, **"The Knowledge Graph first, plus what is only in the draft"**, works like this:
+There is no choice to make: the user sees a short note that the form is prefilled, checks it, adds or changes what is missing and submits at the end. Draft files can still be imported by hand with *Import draft*. The loading works like this:
 
-- **The KG wins where it has a value.** A curator may have corrected a title, a technique or a subject's age after the first submission; the draft or the Nettskjema answer does not overwrite that.
-- **What the KG does not have is kept.** Fields that are empty in the KG are filled from the draft or the Nettskjema answer (for example e-mail addresses and affiliations of people, which the KG does not hold in a form the wizard can read back).
+- **The KG wins where it has a value.** A curator may have corrected a title, a technique or a subject's age after the first submission; the draft or the curation request answer does not overwrite that.
+- **What the KG does not have is kept.** Fields that are empty in the KG are filled from the draft or the curation request answer (for example e-mail addresses and affiliations of people, which the KG does not hold in a form the wizard can read back).
 - **Lists of plain values** (techniques, data types, experimental approaches, preparation designs, study targets, ...) are taken from the KG as a whole when the KG has any. The list of the draft is only used when the KG has none. A technique that is in the draft but not in the KG is therefore not kept; one that a curator added in the KG is.
 - **Entries** (authors, other contributors, subjects, states, groups, tissue samples, collections) are matched with their KG instance. An entry that is only in the draft stays in the form and is created in the KG at the next submission. An entry that is only in the KG is added to the form.
 - **The draft is updated.** When the KG changed anything in the form, the automatic saving writes the result to the draft in the Collab drive.
 
-The other choices are *the draft only* (you see what it contains first) and, only when no draft exists yet, *the Knowledge Graph*. When a draft exists, the Knowledge Graph is never loaded without it, so that what is only in the draft (information that is not in the KG) is not lost.
+If the saved draft cannot be loaded, automatic saving stays paused so that the draft is not overwritten, and the user can try again or discard it. If the KG cannot be read, the form is prefilled from the curation request and the draft only, and the user can try again.
 
 ## How entries are tracked: the KG id
 
@@ -43,7 +41,7 @@ At submission the wizard writes an entry that has a `kgId` to that instance (aft
 
 ## What a submission writes
 
-A KG `PATCH` replaces each property it is sent and leaves the properties it is not sent unchanged. The wizard sends a property only when the form has a value for it; a cleared field is not sent, so the KG keeps the old value.
+A KG `PATCH` replaces each property it is sent and leaves the properties it is not sent unchanged. The wizard sends a property only when the form has a value for it. A field that the person emptied in the form is removed in the KG too (the wizard sends `null` for it, which the KG accepts as "remove this property"), but only when the form was prefilled from the KG without a problem, so that an empty field means "emptied" and not "not loaded".
 
 - **Dataset version:** full name, short name, home page, support channels, licence, accessibility and release date (with an embargo), data types, experimental approaches, techniques, preparation designs, study targets, copyright, related publications, other contributions, and the list of studied specimens.
 - **Dataset:** full name, short name, description, authors, custodian.
@@ -64,9 +62,13 @@ The form remembers every KG instance it has held, loaded from the KG or written 
 
 The submission result lists what was deleted, what was kept and why, and what was unlinked.
 
+## What *Submit* also does with the data descriptor
+
+When the Data Descriptor step is complete (summary, methods, usage notes and authors), *Submit* also makes the Word file. It goes to the top folder of the dataset's Collab drive (`data_descriptor_wizard_form.docx`, replaced at every submission; the name differs from `data_descriptor.docx`, so a descriptor that a user or curator uploads is never overwritten) and is attached to the ticket. If the descriptor is not complete, the submission result says that it was not sent.
+
 ## Known limits
 
-- A **cleared field is not removed in the KG**: the wizard does not send empty values, so a title, description or list that is emptied in the form keeps its old value in the KG until a curator removes it there. The Knowledge Graph documentation says that instances can be changed by `PUT` or `PATCH`, but does not say how a `PATCH` removes a property, so the wizard does not guess.
+- **Emptied fields are removed in the KG** for the optional properties of the dataset version (home page, support channels, related publications, other contributions, copyright, embargo) and of the specimens that were loaded from the KG (sex, laterality, age, weight, remarks, handedness and similar). Required fields and links are not removed this way. If the prefill from the KG failed or was partial, nothing is removed.
 - Specimens removed before this feature existed (they are in the KG, not in the form and not in `kgLoaded`) are not deleted; a curator deletes them in the KG.
 - A draft carries the `kgId`s of the dataset it was made for. If it is imported into another dataset, those entries are refused at submission (they are in another collab space).
 - The properties the wizard does not read back from the KG are funding, CRediT roles, and the e-mail addresses and affiliations of persons.

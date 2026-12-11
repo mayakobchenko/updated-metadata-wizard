@@ -137,6 +137,9 @@ async function parseAndSaveData(data, instanceName) {
         identifier: thisInstance["@id"],
         name:       thisInstance[`${OPENMINDS_VOCAB}/name`]
       }
+      // the definition of the term (openMINDS controlled terms have one), shown when the provider hovers over an option
+      const definition = thisInstance[`${OPENMINDS_VOCAB}/definition`]
+      if (typeof definition === 'string' && definition.trim()) newInstance.definition = definition.trim()
 
       if (instanceName === "Strain") {
         const speciesRef = thisInstance[`${OPENMINDS_VOCAB}/species`]

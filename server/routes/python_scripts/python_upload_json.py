@@ -395,9 +395,14 @@ def apply_strain_species_group(node, subjects_or_samples):
 
 
 def normalize_orcid(orcid_val):
+    """https://orcid.org/xxxx-xxxx-xxxx-xxxx for what a person typed: spaces, http/https, www, no scheme, no dashes, x."""
     orc = nonempty(orcid_val)
     if not orc:
         return None
+    orc = re.sub(r"[\s\u00a0\u200b]+", " ", str(orc)).strip()
+    m = re.match(r"^(?:(?:https?://)?(?:www\.)?orcid\.org/)?(\d{4})[-\s]?(\d{4})[-\s]?(\d{4})[-\s]?(\d{3}[\dXx])$", orc, re.I)
+    if m:
+        return f"https://orcid.org/{m.group(1)}-{m.group(2)}-{m.group(3)}-{m.group(4).upper()}"
     if orc.startswith("https://orcid.org/"):
         return orc
     if orc.startswith("http://orcid.org/"):
@@ -1241,7 +1246,42 @@ if contribution_nodes:
 
 # ── 2. patch DatasetVersion ───────────────────────────────────────────────────
 
+# Copyright removed in the form (answer "No"): the embedded copyright of the DatasetVersion is removed too (PATCH null).
+_copyright_cleared = False
+if "copyright" not in dsv_attributes and "copyright" in d1 and d1.get("copyright") not in ("Yes", "yes", True, "true"):
+    try:
+        _had_copyright = bool((get_instance(dsv_id) or {}).get(V + "copyright"))
+    except KGLookupError as e:
+        _had_copyright = False
+        print(f"DEBUG could not read the DatasetVersion's copyright: {e}", file=sys.stderr)
+    if _had_copyright:
+        dsv_attributes["copyright"] = None
+        _copyright_cleared = True
+        print("DEBUG copyright removed in the form → removing it from the DatasetVersion", file=sys.stderr)
+
+# Emptied fields are removed in the KG only when the form was prefilled from the KG without a problem (kgLoadedOk)
+CLEAR_EMPTIED = data.get("kgLoadedOk") is True
+if CLEAR_EMPTIED:
+    try:
+        _dsv_now = get_instance(dsv_id) or {}
+    except KGLookupError as e:
+        _dsv_now = {}
+        print(f"DEBUG could not read the DatasetVersion to find emptied fields: {e}", file=sys.stderr)
+    _emptied = [k for k in ("homepage", "supportChannel", "relatedPublication", "otherContribution")
+                if k not in dsv_attributes and _dsv_now.get(V + k) not in (None, [], {}, "")]
+    if "accessibility" not in dsv_attributes and EMBARGO_ACCESS_ID in json.dumps(_dsv_now.get(V + "accessibility")):
+        _emptied += ["accessibility", "releaseDate"]
+    for k in _emptied:
+        dsv_attributes[k] = None
+        print(f"DEBUG DatasetVersion: {k} emptied in the form → removed in the KG", file=sys.stderr)
+
 dsv_result = KG_patch(dsv_id, dsv_attributes, space=dsv_space)
+if _copyright_cleared:
+    try:
+        if (get_instance(dsv_id) or {}).get(V + "copyright"):
+            results.append({"copyright": {"error": "The copyright was removed in the form, but the Knowledge Graph still has it. Please remove it in the KG editor."}})
+    except KGLookupError:
+        pass
 results.append({"datasetVersion": dsv_result})
 
 # ── 2b. find or create parent Dataset and update it ──────────────────────────
@@ -1502,6 +1542,19 @@ def node_for_patch(node):
     return {k: v for k, v in node.items() if k != "internalIdentifier"}
 
 
+# Optional properties of the form's specimens that are removed in the KG when the person emptied them in the form.
+CLEARABLE = {
+    "Subject": ("biologicalSex",),
+    "SubjectState": ("age", "weight", "additionalRemarks", "handedness", "relativeTimeIndication"),
+    "SubjectGroup": ("biologicalSex", "additionalRemarks"),
+    "SubjectGroupState": ("ageCategory", "attribute", "pathology", "handedness", "age"),
+    "TissueSample": ("biologicalSex", "laterality"),
+    "TissueSampleState": ("age", "weight", "additionalRemarks", "relativeTimeIndication"),
+    "TissueSampleCollection": ("biologicalSex", "type", "laterality", "origin", "additionalRemarks"),
+    "TissueSampleCollectionState": ("attribute", "age"),
+}
+
+
 def write_entry(target, local_uuid, node, identified_by_kg_id):
     """
     Writes `node` to the instance `target` = (uuid, payload) from
@@ -1514,7 +1567,16 @@ def write_entry(target, local_uuid, node, identified_by_kg_id):
     instance_uuid, payload = target
     if instance_uuid:
         space = (payload or {}).get(_META_SPACE) or EXPECTED_SPACE
-        result = KG_patch(instance_uuid, node_for_patch(node), space=space, create_attr=node,
+        patch_node = dict(node_for_patch(node))
+        # what the person emptied in the form, and the KG still has, is removed there (PATCH null) — only for an
+        # instance the form was loaded from, and only when the form was prefilled from the KG without a problem
+        if identified_by_kg_id and CLEAR_EMPTIED:
+            kind = node["@type"][0].split("/")[-1]
+            for prop in CLEARABLE.get(kind, ()):
+                if prop not in patch_node and (payload or {}).get(V + prop) not in (None, [], {}, ""):
+                    patch_node[prop] = None
+                    print(f"DEBUG {kind} {instance_uuid}: {prop} emptied in the form → removed in the KG", file=sys.stderr)
+        result = KG_patch(instance_uuid, patch_node, space=space, create_attr=node,
                           create_if_missing=not identified_by_kg_id)
         print(f"DEBUG updated existing {node['@type'][0].split('/')[-1]} {instance_uuid}", file=sys.stderr)
         return instance_uuid, result
@@ -1673,16 +1735,16 @@ def build_subject_instance(subject, group_uuid=None):
         if st_remarks:
             state_node["additionalRemarks"] = st_remarks
 
-        if nonempty(st.get("age", "")):
+        if nonempty(st.get("age", "")) and nonempty(st.get("ageUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["age"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("ageUnit") or KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"},
+                "unit":  {"@id": st["ageUnit"]},
                 "value": normalize_numeric_value(st["age"])
             }
-        if nonempty(st.get("weight", "")):
+        if nonempty(st.get("weight", "")) and nonempty(st.get("weightUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["weight"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("weightUnit") or KG_PREFIX + "9cf99c79-fb70-4a4d-9806-c5fe1b5687a4"},
+                "unit":  {"@id": st["weightUnit"]},
                 "value": normalize_numeric_value(st["weight"])
             }
 
@@ -2028,17 +2090,17 @@ if subject_metadata.get("subjectGroups"):
             age_min = nonempty(group_state_data.get("ageMin", ""))
             age_max = nonempty(group_state_data.get("ageMax", ""))
             if age_min or age_max:
-                default_unit = KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"
                 age_range = {"@type": f"{T}QuantitativeValueRange"}
-                if age_min:
+                if age_min and nonempty(group_state_data.get("ageMinUnit", "")):
                     age_range["minValue"] = normalize_numeric_value(age_min)
                     age_range["minValueUnit"] = {
-                        "@id": group_state_data.get("ageMinUnit") or default_unit}
-                if age_max:
+                        "@id": group_state_data["ageMinUnit"]}
+                if age_max and nonempty(group_state_data.get("ageMaxUnit", "")):
                     age_range["maxValue"] = normalize_numeric_value(age_max)
                     age_range["maxValueUnit"] = {
-                        "@id": group_state_data.get("ageMaxUnit") or default_unit}
-                gs_node["age"] = age_range
+                        "@id": group_state_data["ageMaxUnit"]}
+                if len(age_range) > 1:   # a value without a unit is not uploaded
+                    gs_node["age"] = age_range
 
             final_gs_uuid, gs_result = post_or_patch(
                 gs_kg_id, str(uuid4()), gs_node, gs_label, "SubjectGroupState", linked_state_uuids(group_payload))
@@ -2143,16 +2205,16 @@ def build_tissue_sample_instance(sample, collection_uuid=None):
         if st_remarks:
             state_node["additionalRemarks"] = st_remarks
 
-        if nonempty(st.get("age", "")):
+        if nonempty(st.get("age", "")) and nonempty(st.get("ageUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["age"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("ageUnit") or KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"},
+                "unit":  {"@id": st["ageUnit"]},
                 "value": normalize_numeric_value(st["age"])
             }
-        if nonempty(st.get("weight", "")):
+        if nonempty(st.get("weight", "")) and nonempty(st.get("weightUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["weight"] = {
                 "@type": f"{T}QuantitativeValue",
-                "unit":  {"@id": st.get("weightUnit") or KG_PREFIX + "9cf99c79-fb70-4a4d-9806-c5fe1b5687a4"},
+                "unit":  {"@id": st["weightUnit"]},
                 "value": normalize_numeric_value(st["weight"])
             }
 
@@ -2326,17 +2388,17 @@ for collection in subject_metadata.get("tissueCollections", []):
         age_min = nonempty(coll_state_data.get("ageMin", ""))
         age_max = nonempty(coll_state_data.get("ageMax", ""))
         if age_min or age_max:
-            default_unit = KG_PREFIX + "4042a7c2-20ba-4e21-8cac-d0d2e25145f0"
             age_range = {"@type": f"{T}QuantitativeValueRange"}
-            if age_min:
+            if age_min and nonempty(coll_state_data.get("ageMinUnit", "")):
                 age_range["minValue"] = normalize_numeric_value(age_min)
                 age_range["minValueUnit"] = {
-                    "@id": coll_state_data.get("ageMinUnit") or default_unit}
-            if age_max:
+                    "@id": coll_state_data["ageMinUnit"]}
+            if age_max and nonempty(coll_state_data.get("ageMaxUnit", "")):
                 age_range["maxValue"] = normalize_numeric_value(age_max)
                 age_range["maxValueUnit"] = {
-                    "@id": coll_state_data.get("ageMaxUnit") or default_unit}
-            cs_node["age"] = age_range
+                    "@id": coll_state_data["ageMaxUnit"]}
+            if len(age_range) > 1:   # a value without a unit is not uploaded
+                cs_node["age"] = age_range
 
         final_cs_uuid, cs_result = post_or_patch(
             cs_kg_id, str(uuid4()), cs_node, cs_label, "TissueSampleCollectionState",
