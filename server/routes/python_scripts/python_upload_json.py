@@ -395,9 +395,14 @@ def apply_strain_species_group(node, subjects_or_samples):
 
 
 def normalize_orcid(orcid_val):
+    """https://orcid.org/xxxx-xxxx-xxxx-xxxx for what a person typed: spaces, http/https, www, no scheme, no dashes, x."""
     orc = nonempty(orcid_val)
     if not orc:
         return None
+    orc = re.sub(r"[\s\u00a0\u200b]+", " ", str(orc)).strip()
+    m = re.match(r"^(?:(?:https?://)?(?:www\.)?orcid\.org/)?(\d{4})[-\s]?(\d{4})[-\s]?(\d{4})[-\s]?(\d{3}[\dXx])$", orc, re.I)
+    if m:
+        return f"https://orcid.org/{m.group(1)}-{m.group(2)}-{m.group(3)}-{m.group(4).upper()}"
     if orc.startswith("https://orcid.org/"):
         return orc
     if orc.startswith("http://orcid.org/"):

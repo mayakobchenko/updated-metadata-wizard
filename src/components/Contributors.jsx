@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { tidyOrcid } from './orcid.js'
 import { Form, Input, Select, Checkbox, Button, Typography } from 'antd'
 import FormShell from './FormShell'
 import OrganizationSelect from './OrganizationSelect.jsx'
@@ -302,7 +303,7 @@ const fetchContributors = async () => {
                   </Form.Item>
 
                   <Form.Item label="ORCID">
-                    <Input value={field.orcid} onChange={(e) => handleAuthorChange(index, 'orcid', e.target.value)} placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx" />
+                    <Input value={field.orcid} onChange={(e) => handleAuthorChange(index, 'orcid', tidyOrcid(e.target.value))} placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx" />
                   </Form.Item>
                 </>
               )}
@@ -459,7 +460,7 @@ const fetchContributors = async () => {
                   </Form.Item>
 
                   <Form.Item label="ORCID">
-                    <Input value={field.orcid} onChange={(e) => handleContrChange(index, 'orcid', e.target.value)} placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx" />
+                    <Input value={field.orcid} onChange={(e) => handleContrChange(index, 'orcid', tidyOrcid(e.target.value))} placeholder="https://orcid.org/xxxx-xxxx-xxxx-xxxx" />
                   </Form.Item>
 
                   <Form.Item label="Type of contribution">
