@@ -241,6 +241,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
       return false
     }
     const normalized = normalizeImportedJson(parsed, dataTypes)
+    if (normalized?.subjectMetadata) normalized.subjectMetadata = withoutBlankSpecimens(normalized.subjectMetadata)   // empty placeholders in an older draft are dropped
     let merged = deepMerge(formDataRef.current, normalized)
     // Which dataset this form belongs to. A ticket can cover several datasets (one Collab each): a draft of any of
     // them is accepted. A draft of a dataset that is not named in the ticket never moves the submission and the
