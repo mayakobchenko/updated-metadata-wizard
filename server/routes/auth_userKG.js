@@ -2,7 +2,6 @@
 import express from 'express'
 import dotenv from 'dotenv'
 import crypto from 'crypto'
-import tokenFunctions from './tokenManager.js'
 import { fetchFundingInProgress } from '../KG_utils/fetchDataFromKG.js'
 dotenv.config()
 
@@ -157,7 +156,6 @@ async function getToken(req, res) {
       const refresh_token = tokenData.refresh_token
       const refresh_token_exp = tokenData.refresh_expires_in
       const access_token = tokenData["access_token"]
-      tokenFunctions.setAccessToken(clientId, clientSecret, access_token, expiresIn, refresh_token, refresh_token_exp)
 /*
       setTimeout(() => {
         fetchFundingInProgress().catch(err =>
