@@ -50,6 +50,28 @@ router.post('/draft/save', (req, res) => {
   return guard(req, res, req.body?.datasetVersionId, (t, id) => saveDraft(t, id, JSON.stringify(payload, null, 2)))
 })
 
+// The data descriptor (Word and PDF) in the top folder of the dataset's Collab drive, where the curators and the
+// curation validator look for it. Each submission replaces the two files.
+const DD_NAMES = { docx: 'data_descriptor.docx', pdf: 'data_descriptor.pdf' }
+const DD_MIME = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pdf: 'application/pdf' }
+const MAX_DD_BYTES = 12 * 1024 * 1024
+router.post('/descriptor', (req, res) => {
+  const { datasetVersionId, docxBase64, pdfBase64 } = req.body || {}
+  const files = []
+  if (typeof docxBase64 === 'string' && docxBase64) files.push(['docx', Buffer.from(docxBase64, 'base64')])
+  if (typeof pdfBase64 === 'string' && pdfBase64) files.push(['pdf', Buffer.from(pdfBase64, 'base64')])
+  if (!files.length) return res.status(400).json({ code: 'BAD_FILE', error: 'There is no data descriptor to save.' })
+  for (const [kind, buf] of files) {
+    const ok = kind === 'docx' ? (buf.length > 1000 && buf[0] === 0x50 && buf[1] === 0x4b) : buf.subarray(0, 5).toString() === '%PDF-'
+    if (!ok) return res.status(400).json({ code: 'BAD_FILE', error: `The ${kind === 'docx' ? 'Word' : 'PDF'} file is not valid.` })
+    if (buf.length > MAX_DD_BYTES) return res.status(413).json({ code: 'TOO_LARGE', error: `The ${kind === 'docx' ? 'Word' : 'PDF'} file is too large.` })
+  }
+  return guard(req, res, datasetVersionId, async (t, id) => {
+    for (const [kind, buf] of files) await putFile(t, id, '/', DD_NAMES[kind], buf, DD_MIME[kind])
+    return { saved: files.map(([kind]) => DD_NAMES[kind]) }
+  })
+})
+
 // Figures and tables: images as separate files in /metadata_wizard_draft_files/, the rest in figures.json there.
 const FID = /^[A-Za-z0-9]{1,40}$/
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg' }

@@ -236,7 +236,7 @@ async function getZammadInfo(req, res) {
     }
 
     return res.status(200).json({
-      message:         `Nettskjema id: ${submissionId}; Dataset Version id: ${datasetVersionId}`,
+      message:         `Submission id: ${submissionId}; Dataset Version id: ${datasetVersionId}`,
       submissionId:    submissionId,
       datasetVersionId: datasetVersionId,
       datasetCandidates: datasetCandidates,   // every dataset named in the ticket: [{ id, title }]
@@ -257,7 +257,7 @@ async function getNettskjemaInfo(req, res) {
   try {
     const submissionId = req.query.NettskjemaId
     if (!submissionId) {
-      return res.status(400).json({ error: 'NettskjemaId query param is required' })
+      return res.status(400).json({ error: 'The submission id (NettskjemaId) query param is required' })
     }
 
     // ── get Nettskjema OAuth token ────────────────────────────────────────────
@@ -271,12 +271,12 @@ async function getNettskjemaInfo(req, res) {
       body: new URLSearchParams({ grant_type: 'client_credentials' }).toString()
     })
     if (!tokenResp.ok) {
-      throw new Error(`Error fetching Nettskjema token: ${tokenResp.status}`)
+      throw new Error(`Error fetching the curation request token: ${tokenResp.status}`)
     }
     const tokenData      = await tokenResp.json()
     const nettskjemaToken = tokenData.access_token
     if (!nettskjemaToken) {
-      throw new Error('Nettskjema token not received.')
+      throw new Error('The curation request token was not received.')
     }
 
     // ── fetch submission ──────────────────────────────────────────────────────
@@ -516,7 +516,7 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const MAX_DOCX_BYTES = 6 * 1024 * 1024
 
 async function saveDocxToTicket(req, res) {
-  const { ticketId, docxBase64, datasetTitle } = req.body || {}
+  const { ticketId, docxBase64, pdfBase64, datasetTitle } = req.body || {}
   if (!ticketId)   return res.status(400).json({ error: 'ticketId is required' })
   if (!docxBase64 || typeof docxBase64 !== 'string') return res.status(400).json({ error: 'docxBase64 is required' })
   if (!ZAMMAD_TOKEN) {
@@ -529,6 +529,14 @@ async function saveDocxToTicket(req, res) {
     return res.status(400).json({ error: 'The file is not a valid Word document' })
   }
   if (buf.length > MAX_DOCX_BYTES) return res.status(413).json({ error: 'The Word file is too large' })
+  // the PDF of the same descriptor is optional; it goes into the same article
+  let pdf = null
+  if (pdfBase64 !== undefined && pdfBase64 !== null && pdfBase64 !== '') {
+    if (typeof pdfBase64 !== 'string') return res.status(400).json({ error: 'pdfBase64 must be text' })
+    pdf = Buffer.from(pdfBase64, 'base64')
+    if (pdf.subarray(0, 5).toString() !== '%PDF-') return res.status(400).json({ error: 'The file is not a valid PDF' })
+    if (pdf.length > MAX_DOCX_BYTES) return res.status(413).json({ error: 'The PDF file is too large' })
+  }
 
   try {
     const title    = String(datasetTitle || 'dataset')
@@ -536,13 +544,14 @@ async function saveDocxToTicket(req, res) {
     const article = {
       ticket_id:    parseInt(ticketId, 10),
       subject:      `Data descriptor — ${title}`.slice(0, 150),
-      body:         `Data descriptor (Word) attached for dataset: ${title}.\nUploaded at: ${new Date().toISOString()}`,
+      body:         `Data descriptor (${pdf ? 'Word and PDF' : 'Word'}) attached for dataset: ${title}.\nUploaded at: ${new Date().toISOString()}`,
       content_type: 'text/plain',
       type:         'note',      // same as the JSON article: internal note, no email
       internal:     true,
       sender:       'Agent',
       time_unit:    '0',
-      attachments:  [{ filename, data: buf.toString('base64'), 'mime-type': DOCX_MIME }],
+      attachments:  [{ filename, data: buf.toString('base64'), 'mime-type': DOCX_MIME },
+        ...(pdf ? [{ filename: filename.replace(/\.docx$/, '.pdf'), data: pdf.toString('base64'), 'mime-type': 'application/pdf' }] : [])],
     }
     const response = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles`, {
       method: 'POST', body: JSON.stringify(article),
@@ -564,9 +573,9 @@ async function saveDocxToTicket(req, res) {
         if (t.ok) ticketNumber = (await t.json()).number || null
       } catch (e) { logger.warn(`Could not read the data descriptor article back from Zammad: ${e.message}`) }
       logger.info(`Data descriptor saved to Zammad ticket ${ticketNumber || ticketId} (article ${responseData.id}, attachments: ${attachments})`)
-      if (attachments === 0) {
+      if (attachments !== null && attachments < (pdf ? 2 : 1)) {
         logger.error(`Zammad accepted article ${responseData.id} but it has NO attachment (ticket ${ticketId})`)
-        return res.status(502).json({ error: 'The ticket system accepted the note but the Word file is not attached to it.' })
+        return res.status(502).json({ error: 'The ticket system accepted the note but the data descriptor files are not attached to it.' })
       }
       return res.status(200).json({ success: true, articleId: responseData.id, ticketId, ticketNumber, filename, sizeKb: Math.round(buf.length / 1024) })
     }

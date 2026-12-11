@@ -246,7 +246,7 @@ export default function NewContextProvider({ children }) {
           // minimal skjemaInfo with ticketNumber, since other parts of the
           // wizard (e.g. the Zammad JSON-save safety net) read
           // skjemaInfo?.ticketNumber and need it regardless of Nettskjema.
-          console.error('Nettskjema fetch failed — dataset version ID is unaffected, but other fields will not be pre-filled:', nettskjemaErr)
+          console.error('The curation request could not be fetched — dataset version ID is unaffected, but other fields will not be pre-filled:', nettskjemaErr)
           dispatch({ type: 'nettskjemaInfo', text: { ticketNumber } })
         }
       })()

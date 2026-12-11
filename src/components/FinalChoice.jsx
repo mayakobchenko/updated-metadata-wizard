@@ -11,33 +11,15 @@ import {
 } from '@ant-design/icons'
 import { describeUnlinked, describeDeleted } from './kgIdentity.js'
 
-export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocxToZammad, downloadDocx, dataDescriptorEnabled, getTicketId, downloadJson, formData, getMissing, onGoToStep }) {
+export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, sendDescriptor, downloadDocx, dataDescriptorEnabled, getTicketId, downloadJson, formData, getMissing, onGoToStep }) {
 
   // ── mandatory fields: the metadata cannot be submitted while something is missing ──
   const [missing, setMissing] = useState([])
 
 
-  // ── second button: send the Word data descriptor to the ticket (own article) ──
-  const [ddStatus, setDdStatus] = useState(null) // null | 'loading' | 'success' | 'error'
-  const [ddError, setDdError]   = useState('')
-  const handleSubmitDd = async () => {
-    setDdStatus('loading'); setDdError('')
-    try {
-      const ticketRes  = await getTicketId()
-      const ticketData = await ticketRes.json()
-      const ticketId   = ticketData?.ticketId ?? null
-      if (!ticketId) throw new Error('No support ticket was found for this submission.')
-      const res = await saveDocxToZammad(ticketId)
-      if (!res?.ok) {
-        const body = await res.json().catch(() => ({}))
-        throw new Error(body?.error || `Server error ${res?.status}`)
-      }
-      setDdStatus('success')
-    } catch (e) {
-      setDdError(e.message || 'Could not send the data descriptor.')
-      setDdStatus('error')
-    }
-  }
+  // ── the data descriptor (Word and PDF) goes to the Collab drive and to the ticket together with the metadata ──
+  const [dd, setDd] = useState(null)   // null | { status: 'sent' | 'skipped' | 'error', drive, ticket, reason }
+  const [ddError, setDdError] = useState('')
   const handleDownloadDd = async () => {
     try { await downloadDocx() } catch (e) { setDdError(e.message) }
   }
@@ -113,6 +95,12 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
       }
     }
 
+    // ── data descriptor: Word and PDF to the Collab drive and the ticket; runs while the upload below runs ──
+    setDd(null); setDdError('')
+    const ddPromise = dataDescriptorEnabled && sendDescriptor
+      ? sendDescriptor(ticketId).catch((e) => ({ status: 'error', reason: e.message || 'The data descriptor could not be sent.' }))
+      : null
+
     // ── step 3: KG upload (runs as a background job; uploadpythonKG polls
     // internally and resolves once the job reaches a final state) ────────────
     let kgSucceeded   = false
@@ -140,6 +128,8 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
     } catch (err) {
       kgErrorDetail = err.message || 'Network error during upload.'
     }
+
+    if (ddPromise) setDd(await ddPromise)
 
     // ── step 4: set final status ──────────────────────────────────────────────
     if (sessionExpired) {
@@ -181,6 +171,22 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
     />
   )
 
+  const ddNote = dd && (
+    dd.status === 'sent' ? (
+      <Alert type="success" showIcon style={{ textAlign: 'left', marginTop: 12 }}
+        message="Data descriptor sent"
+        description={`The Word and PDF files are ${[dd.drive ? 'in the top folder of your Collab drive' : '', dd.ticket ? 'attached to your support ticket' : ''].filter(Boolean).join(' and ')}.${dd.reason ? ` ${dd.reason}` : ''}`} />
+    ) : dd.status === 'skipped' ? (
+      <Alert type="info" showIcon style={{ textAlign: 'left', marginTop: 12 }}
+        message="The data descriptor was not sent"
+        description={<>{dd.reason} Complete the Data Descriptor step and submit again to send it.</>} />
+    ) : (
+      <Alert type="warning" showIcon style={{ textAlign: 'left', marginTop: 12 }}
+        message="The data descriptor was not sent completely"
+        description={<>{dd.reason} {ddError && <>{ddError} </>}<a onClick={handleDownloadDd}>Download the Word file</a> and send it to curation-support@ebrains.eu.</>} />
+    )
+  )
+
   const downloadButton = (
     <Button
       key="download"
@@ -202,30 +208,8 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
         disabled={status === 'loading'}
         style={{ minWidth: 220 }}
       >
-        Submit metadata
+        Submit
       </Button>
-      {dataDescriptorEnabled && (
-        <>
-          <Button
-            size="large"
-            icon={<SendOutlined />}
-            onClick={handleSubmitDd}
-            loading={ddStatus === 'loading'}
-            style={{ minWidth: 220 }}
-          >
-            Submit data descriptor
-          </Button>
-          {ddStatus === 'success' && (
-            <Alert type="success" showIcon style={{ maxWidth: 320 }}
-              message="Data descriptor is sent to your curator/support ticket." />
-          )}
-          {ddStatus === 'error' && (
-            <Alert type="error" showIcon style={{ maxWidth: 320 }}
-              message="The data descriptor was not sent"
-              description={<>{ddError} <a onClick={handleDownloadDd}>Download the Word file</a> and send it to curation-support@ebrains.eu.</>} />
-          )}
-        </>
-      )}
       </div>
 
       <Modal
@@ -278,7 +262,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
           >
-            {unlinkedNote}
+            {unlinkedNote}{ddNote}
           </Result>
         )}
 
@@ -293,7 +277,7 @@ export default function FinalChoice({ uploadpythonKG, saveJsonToZammad, saveDocx
               <Button type="primary" key="close" onClick={handleClose}>Close</Button>
             ]}
           >
-            {unlinkedNote}
+            {unlinkedNote}{ddNote}
             <Alert
               type="warning"
               showIcon

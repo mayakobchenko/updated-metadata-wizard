@@ -36,12 +36,12 @@ nettskjema: async function nettskjema (nettskjemaId) {
     try {
         const response = await fetch(`/api/zammad/nettskjema?NettskjemaId=${nettskjemaId}`)
         if (!response.ok) {
-            throw new Error(`Failed to fetch nettskjema info from my express: ${response.status}`)
+            throw new Error(`Failed to fetch the curation request from the server: ${response.status}`)
         }
         const data = await response.json()
         return data
     } catch (error) {
-        throw new Error ('Error occurred while fetching nettskjema info from backend:', error.message)
+        throw new Error ('Error occurred while fetching the curation request from the server:', error.message)
     }
 },
 
