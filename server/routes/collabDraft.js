@@ -52,7 +52,7 @@ router.post('/draft/save', (req, res) => {
 
 // The data descriptor (Word and PDF) in the top folder of the dataset's Collab drive, where the curators and the
 // curation validator look for it. Each submission replaces the two files.
-const DD_NAMES = { docx: 'data_descriptor.docx', pdf: 'data_descriptor.pdf' }
+const DD_NAMES = { docx: 'data_descriptor_wizard_form.docx', pdf: 'data_descriptor_wizard_form.pdf' }
 const DD_MIME = { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pdf: 'application/pdf' }
 const MAX_DD_BYTES = 12 * 1024 * 1024
 router.post('/descriptor', (req, res) => {
