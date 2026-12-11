@@ -10,7 +10,28 @@ export const STEP = { dataset: 0, funding: 1, contributors: 2, experiments: 3, s
 
 // What the Subjects step checks when it is left with Next, checked on the data: so a draft that is already complete
 // does not have to be walked through again. Returns the list of problems (empty = complete).
-export function subjectProblems(sm = {}) {
+// An entry that was added but never filled in (the form always keeps one empty row or collection, also after everything
+// was removed). It is not checked and not submitted.
+const emptyDeep = (v, skip = []) => {
+  if (v === null || v === undefined || v === '' || v === false) return true
+  if (Array.isArray(v)) return v.every(x => emptyDeep(x))
+  if (typeof v === 'object') return Object.entries(v).every(([k, x]) => skip.includes(k) || emptyDeep(x))
+  return false
+}
+const blankSample = (x) => !x.kgId && emptyDeep(x, ['id', 'states']) && (x.states || []).every(st => !st.kgId && emptyDeep(st, ['id']))
+const blankCollection = (c) => !c.kgId && emptyDeep(c, ['id', 'samples', 'collectionState']) && emptyDeep(c.collectionState)
+  && (c.samples || []).every(blankSample)
+
+export function withoutBlankSpecimens(sm = {}) {
+  if (!sm) return sm
+  const out = { ...sm }
+  if (sm.tissueSamples) out.tissueSamples = sm.tissueSamples.filter(x => !blankSample(x))
+  if (sm.tissueCollections) out.tissueCollections = sm.tissueCollections.filter(c => !blankCollection(c))
+  return out
+}
+
+export function subjectProblems(smRaw = {}) {
+  const sm = withoutBlankSpecimens(smRaw)
   const groups = sm.subjectGroups || []
   const subjects = [...(sm.subjects || []), ...groups.flatMap(g => g.subjects || [])]
   const states = subjects.flatMap(x => x.states || [])
@@ -30,10 +51,10 @@ export function subjectProblems(sm = {}) {
   add(n(subjects, x => !x.species), 'subject(s) without a species')
   add(n(states, x => !x.ageCategory), 'subject state(s) without an age category')
   add(n(states, x => !(x.subjectAttribute || []).length), 'subject state(s) without an attribute')
-  add(n(samples, x => !x.type), 'tissue sample(s) without a type')
-  add(n(samples, x => !x.origin), 'tissue sample(s) without an origin')
-  add(n(sampleStates, x => !(x.tissueSampleAttribute || []).length), 'tissue sample state(s) without an attribute')
-  if (subjects.length) add(n([...(sm.tissueSamples || []), ...collections], linkIncomplete), 'tissue sample or collection(s) not linked to a subject')
+  add(n(samples, x => !x.type), 'tissue sample(s) without a type (Tissue Samples tab)')
+  add(n(samples, x => !x.origin), 'tissue sample(s) without an origin (Tissue Samples tab)')
+  add(n(sampleStates, x => !(x.tissueSampleAttribute || []).length), 'tissue sample state(s) without an attribute (Tissue Samples tab)')
+  if (subjects.length) add(n([...(sm.tissueSamples || []), ...collections], linkIncomplete), 'tissue sample or collection(s) not linked to a subject (Tissue Samples tab)')
   return out
 }
 

@@ -20,6 +20,7 @@ import { normalizeImportedJson } from './importNormalize.js'
 import { mergeKgIntoForm } from './kgMerge.js'
 import { generateDescriptorPdf } from './descriptorPdf.js'
 import { removedKgEntries, applyDeleted } from './kgIdentity.js'
+import { withoutBlankSpecimens } from './requiredFields.js'
 import { applyWrittenIdentities } from './kgIdentity.js'
 import { renderDataDescriptor, downloadBlob } from './renderDescriptor'
 import { getFigures, useFigures, setFigures } from './figuresStore'
@@ -579,6 +580,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
     const payload  = await mapDataset1OptionsToIds(formDataRef.current)
     // what the person removed from the form and the KG still has: the upload deletes it there
     const removedKg = removedKgEntries(formDataRef.current.subjectMetadata)
+    if (payload.subjectMetadata) payload.subjectMetadata = withoutBlankSpecimens(payload.subjectMetadata)      // rows that were never filled in are not submitted
     if (removedKg.length) payload.subjectMetadata = { ...(payload.subjectMetadata || {}), removedKg }
     const startRes = await fetch(`api/python/runpython${ticketId ? `?ticketId=${encodeURIComponent(ticketId)}&ticketNumber=${encodeURIComponent(skjemaInfo?.ticketNumber || '')}` : ''}`, {
       method:  'POST',
