@@ -531,7 +531,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
         if (!r.ok) throw new Error(body.error || `The server answered ${r.status}.`)
         ticket = true
       } catch (e) { problems.push(`Not attached to the ticket: ${e.message}`) }
-    } else problems.push('No ticket was found, so the files were not attached to it.')
+    }       // no ticket (the page was opened with a dataset link only): nothing to attach to, and not a problem
     if (pdfNote) problems.push(pdfNote)
     return { status: drive || ticket ? 'sent' : 'error', drive, ticket, reason: problems.join(' ') }
   }
