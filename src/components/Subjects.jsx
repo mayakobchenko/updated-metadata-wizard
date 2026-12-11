@@ -480,6 +480,7 @@ const SubjectRow = ({
                     onValueChange={(e) => onStateChange(index, si, 'relativeTimeValue', e.target.value)}
                     onUnitChange={(v) => onStateChange(index, si, 'relativeTimeUnit', v ?? '')}
                     units={timeUnits}
+                    requireUnit
                   />
                 </Form.Item>
               )}
@@ -860,6 +861,7 @@ const TissueSampleRow = ({
                   onValueChange={(e) => onStateChange(index, si, 'relativeTimeValue', e.target.value)}
                   onUnitChange={(v) => onStateChange(index, si, 'relativeTimeUnit', v ?? '')}
                   units={timeUnits}
+                  requireUnit
                 />
               </Form.Item>
             )}

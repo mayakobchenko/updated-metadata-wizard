@@ -52,3 +52,8 @@ test('an age or weight without a unit is a problem (issue #9)', () => {
   assert.ok(subjectProblems(sm).some(p => /age but no unit/.test(p)))
   assert.ok(!subjectProblems(sm).some(p => /weight but no unit/.test(p)))
 })
+
+test('a time since the previous time point without a unit is a problem', () => {
+  const sm = { subjects: [{ id: 1, species: 's', states: [{ id: 1, ageCategory: 'a', subjectAttribute: ['x'] }, { id: 2, ageCategory: 'a', subjectAttribute: ['x'], relativeTimeValue: '4' }] }] }
+  assert.ok(subjectProblems(sm).some(p => /time since the previous time point but no unit/.test(p)))
+})
