@@ -571,6 +571,7 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
 
   const savePythonKG = async (ticketId) => {
     const payload  = await mapDataset1OptionsToIds(formDataRef.current)
+    payload.kgLoadedOk = loadState.status === 'done'      // only then does an emptied field remove the value in the KG
     // what the person removed from the form and the KG still has: the upload deletes it there
     const removedKg = removedKgEntries(formDataRef.current.subjectMetadata)
     if (payload.subjectMetadata) payload.subjectMetadata = withoutBlankSpecimens(payload.subjectMetadata)      // rows that were never filled in are not submitted
