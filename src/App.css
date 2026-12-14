@@ -622,3 +622,29 @@ img, video { max-width: 100%; }
 /* welcome text: both edges straight */
 .welcome-text { text-align: justify; text-justify: inter-word; hyphens: auto; -webkit-hyphens: auto; }
 @media (max-width: 991px) { .welcome-text { text-align: left; hyphens: manual; } }
+
+
+/* ── EBRAINS frame: top bar, notice strip, footer (design stage 1) ───────────────────────────────────────────── */
+body { font-family: var(--font-family, "IBM Plex Sans", Inter, Helvetica, Arial, sans-serif); background: #F9FAFB; color: #07140D; }
+:root { --form-background-color: #FFFFFF; }
+.body-wrapper { align-items: stretch; background: #F9FAFB; min-height: 100vh; padding-bottom: 3.2rem; }
+.topbar { position: sticky; top: 0; z-index: 110; background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid #e6e6e6; }
+.topbar-inner { max-width: 1280px; margin: 0 auto; padding: 0 24px; height: 60px; display: flex; align-items: center; gap: 14px; }
+.brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: #07140D; }
+.brand img { height: 28px; }
+.brand-name { font-family: Inter, "IBM Plex Sans", Helvetica, Arial, sans-serif; font-weight: 300; font-size: 19px; letter-spacing: -0.01em; padding-left: 12px; border-left: 1px solid #d8d8d8; }
+.topbar-space { flex: 1; }
+.userchip { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #4d4d4d; }
+.avatar { width: 30px; height: 30px; border-radius: 50%; background: #00FF9D; color: #07140D; font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.privacy-strip { max-width: 1280px; width: 100%; margin: 12px auto 0; padding: 0 24px; font-size: 0.9rem; color: #4d4d4d; }
+.privacy-strip .privacy-banner { max-width: none; padding: 0; }
+.container-form { background: #FFFFFF; border: 1px solid #e6e6e6; border-radius: 12px; box-shadow: 0 1px 2px rgba(7,20,13,.05), 0 6px 20px rgba(7,20,13,.07); max-width: 1280px; width: calc(100% - 48px); margin: 16px auto 3rem; padding: 32px 40px 48px; }
+.app-footer { background: #07140D; }
+.container-footer a { color: #00FF9D; }
+.container-footer a:hover { color: #ffffff; }
+.step-title { font-family: Inter, "IBM Plex Sans", Helvetica, Arial, sans-serif; font-weight: 300; font-size: 24px; color: #07140D; }
+@media (max-width: 720px) {
+  .brand-name, .username { display: none; }
+  .topbar-inner { padding: 0 12px; gap: 8px; }
+  .container-form { width: calc(100% - 16px); padding: 16px 12px 32px; }
+}
