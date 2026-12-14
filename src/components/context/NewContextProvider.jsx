@@ -1,6 +1,7 @@
 import { createContext, useReducer, useContext, useEffect, useRef, useCallback } from 'react'
 import { Typography, Dialog, DialogTitle, DialogContent, DialogActions, Button } from "@mui/material"
 import authFunctions from "./authenticate"
+import WelcomeScreen from "../WelcomeScreen.jsx"
 import { readWizardParams, buildWizardSearch, restoreWizardUrl } from "../wizardUrl.js"
 
 const initialState = {   
@@ -268,16 +269,7 @@ export default function NewContextProvider({ children }) {
   return (
     <AuthContext.Provider value={state}>
         <AuthDispatch.Provider value={dispatch}>
-          {state.showLoginDialog && (
-            <Dialog open>
-                <DialogTitle>Welcome to the EBRAINS Metadata Wizard</DialogTitle>
-                <DialogContent>
-                  <Typography>Please login with your EBRAINS account to continue.</Typography>
-                </DialogContent>
-                <DialogActions>
-                  <Button variant="contained" onClick={() => authFunctions.login()}>Login</Button>
-                </DialogActions>
-            </Dialog>)}
+          {state.showLoginDialog && <WelcomeScreen onLogin={() => authFunctions.login()} />}
           {state.reloadWizard && (
             <Dialog open>
                 <DialogTitle>There is an error at the EBRAINS IAM service.</DialogTitle>
