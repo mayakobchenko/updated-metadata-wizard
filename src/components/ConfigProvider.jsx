@@ -1,15 +1,11 @@
-import {ConfigProvider} from 'antd'
+import { ConfigProvider } from 'antd'
+import { antdTheme } from '../theme.js'
 
-const EbrainsConfigProvider = ({children, ...props}) => {
-    return ( 
-        <ConfigProvider
-            theme={{token: {colorPrimary: '#45b07c',
-                            colorPrimaryHover: '#68bd91',
-                            colorPrimaryActive: '#2f8a61e0',
-            }}} {...props}>
-                {children}
-        </ConfigProvider>
-    )
-}
+// Kept for the components that wrap themselves: they get the same EBRAINS theme as the rest of the page.
+const EbrainsConfigProvider = ({ children, ...props }) => (
+  <ConfigProvider theme={antdTheme} {...props}>
+    {children}
+  </ConfigProvider>
+)
 
 export default EbrainsConfigProvider

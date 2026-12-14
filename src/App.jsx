@@ -3,12 +3,10 @@ import { Button, Modal, Tooltip } from 'antd'
 import { DownloadOutlined, FilePdfOutlined, FileWordOutlined, FileTextOutlined } from '@ant-design/icons'
 import './App.css'
 import PrivacyBanner from './components/PrivacyBanner'
-import Header from './components/Header'
+import TopBar from './components/TopBar'
 import Footer from './components/Footer'
 import StepsWizard from './components/StepsWizard'
 import NewContextProvider from './components/context/NewContextProvider'
-import LoginButton from './components/LoginButton'
-import Greetings from './components/Greetings'
 import { generateMetadataPdf }  from './components/generateMetadataPdf'
 import { generateMetadataDocx } from './components/generateMetadataDocx'
 import { generateMetadataTxt }  from './components/generateMetadataTxt'
@@ -84,30 +82,9 @@ function App() {
   
   return (
     <div className="body-wrapper">
-      <Header/>
         <NewContextProvider>
-          <div className="container-subheader">
-            <div className="privacy-banner"><PrivacyBanner /></div>
-            <div className="greetings"><Greetings/></div>
-          <div className="login-container">
-            {/*
-              <Button
-                icon={<DownloadOutlined />}
-                onClick={downloadJson}
-                className="next-back-button">
-                Download form data
-              </Button> */}
-            <>
-            <Tooltip title="Download a summary of your metadata">
-              <Button
-                icon={<DownloadOutlined />}
-                onClick={() => setFormatModalOpen(true)}
-                className="next-back-button"
-              >
-                Download form data
-              </Button>
-            </Tooltip>
-
+          <TopBar onDownload={() => setFormatModalOpen(true)} />
+          <div className="privacy-strip"><PrivacyBanner /></div>
             <Modal
               open={formatModalOpen}
               title="Choose download format"
@@ -150,10 +127,6 @@ function App() {
                 </Button>
               </div>
             </Modal>
-            </>
-              <div className="login-button"><LoginButton/></div>
-            </div>
-          </div>
           <div className='container-form'>
             <StepsWizard
               externalFormData={formData}
