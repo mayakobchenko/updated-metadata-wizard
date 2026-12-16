@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal } from 'antd'
 import { withoutKgIdentity, hasKgEntries, removalWarning } from './kgIdentity.js'
-import { blankCollection } from './requiredFields.js'
+import { blankCollection, isNumberText } from './requiredFields.js'
 import { DAYS_PER_UNIT, unitNameById, ageRangeOf } from './ageRange.js'
 
 const { Option } = Select
@@ -77,32 +77,38 @@ const LABEL_STYLE = { fontSize: 11, color: '#888', marginBottom: 2 }
 
 // ─── value+unit field (replaces deprecated Input.Group) ──────────────────────
 
-const ValueUnitField = ({ value, unit, onValueChange, onUnitChange, units, valuePlaceholder = 'value', disabled = false, requireUnit = false }) => (
-  <div style={{ display: 'flex', gap: 2 }}>
-    <Input
-      size="small"
-      value={value}
-      onChange={onValueChange}
-      placeholder={valuePlaceholder}
-      style={{ width: '40%', minWidth: 0 }}
-      disabled={disabled}
-    />
-    <Select
-      showSearch
-      allowClear
-      optionFilterProp="children"
-      size="small"
-      value={unit || undefined}
-      onChange={onUnitChange}
-      placeholder="unit"
-      status={requireUnit && !disabled && String(value ?? '').trim() !== '' && !unit ? 'error' : ''}   // a value needs its unit
-      style={{ width: '60%', minWidth: 0 }}
-      disabled={disabled}
-    >
-      {units.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
-    </Select>
-  </div>
-)
+const ValueUnitField = ({ value, unit, onValueChange, onUnitChange, units, valuePlaceholder = 'value', disabled = false, requireUnit = false }) => {
+  const filled = !disabled && String(value ?? '').trim() !== ''
+  const notNumber = filled && !isNumberText(value)   // the KG takes a number
+  return (
+    <div style={{ display: 'flex', gap: 2 }}>
+      <Input
+        size="small"
+        value={value}
+        onChange={onValueChange}
+        placeholder={valuePlaceholder}
+        status={notNumber ? 'error' : ''}
+        title={notNumber ? 'Please enter a number, for example 21 or 2.5' : undefined}
+        style={{ width: '40%', minWidth: 0 }}
+        disabled={disabled}
+      />
+      <Select
+        showSearch
+        allowClear
+        optionFilterProp="children"
+        size="small"
+        value={unit || undefined}
+        onChange={onUnitChange}
+        placeholder="unit"
+        status={requireUnit && filled && !unit ? 'error' : ''}   // a value needs its unit
+        style={{ width: '60%', minWidth: 0 }}
+        disabled={disabled}
+      >
+        {units.map(o => <Option key={o.identifier} value={o.identifier} title={o.definition}>{o.name}</Option>)}
+      </Select>
+    </div>
+  )
+}
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
