@@ -184,7 +184,7 @@ test('a loaded state is patched by its @id and keeps its label, whatever the lab
   assert.equal(ofType('SubjectState').length, 1)
   assert.equal(byId[uuid(2)][V + 'lookupLabel'], 'm110 state')
   assert.deepEqual(byId[uuid(2)][V + 'ageCategory'], ref(91))          // not sent, so kept
-  assert.equal(byId[uuid(2)][V + 'age'].value, '3')
+  assert.equal(byId[uuid(2)][V + 'age'].value, 3)
   assert.deepEqual(linksOf(byId[uuid(1)]), [KG + uuid(2)])
 })
 
@@ -336,7 +336,7 @@ test('groups and collections: patched by @id, their state keeps its label, other
   assert.equal(created(writes, 'SubjectGroupState').length, 0)
   assert.equal(created(writes, 'TissueSampleCollectionState').length, 0)
   assert.equal(byId[uuid(11)][V + 'lookupLabel'], 'Patients state')
-  assert.equal(byId[uuid(11)][V + 'age'].minValue, '3')
+  assert.equal(byId[uuid(11)][V + 'age'].minValue, 3)
   assert.equal(byId[uuid(21)][V + 'lookupLabel'], 'slices state')
   assert.deepEqual(linksOf(byId[uuid(10)]), [KG + uuid(11), KG + uuid(12)])
   assert.deepEqual(linksOf(byId[uuid(20)]), [KG + uuid(21)])
@@ -355,7 +355,7 @@ test('age and weight without a unit are not uploaded (no default unit)', { skip:
     ],
   })
   const age = byId[uuid(11)][V + 'age']
-  assert.equal(age.maxValue, '9')
+  assert.equal(age.maxValue, 9)
   assert.equal(age.minValue, undefined)
   assert.equal(age.minValueUnit, undefined)
 })
@@ -443,7 +443,7 @@ test('a second submission from the same form writes to the instances of the firs
   assert.deepEqual(linksOf(second.byId[subjectUuid]), [state1.kgId, state3.kgId])
   const third = second.byId[state3.kgId.split('/').pop()]
   assert.equal(third[V + 'lookupLabel'], 'm1_state3')
-  assert.equal(third[V + 'age'].value, '20')
+  assert.equal(third[V + 'age'].value, 20)
   assert.deepEqual(second.output.unlinked, [{ type: 'SubjectState', id: state2.kgId, label: 'm1_state2', unlinkedFrom: "subject 'm1'" }])
   assert.deepEqual(specimensOf(second.byId), [entry.kgId])
 })
@@ -629,4 +629,31 @@ test('groups, collections, tissue samples and their states the person removed ar
   assert.deepEqual(output.deleted.map(d => d.type).sort(), [
     'SubjectGroup', 'SubjectGroupState', 'SubjectGroupState', 'TissueSample', 'TissueSampleCollection', 'TissueSampleCollectionState', 'TissueSampleState'])
   assert.deepEqual(output.notDeleted, [])
+})
+
+test('age, weight, time since the previous time point and age ranges are written as numbers', { skip: noPython }, () => {
+  const unit = KG + uuid(90)
+  const { ofType } = runUpload({
+    form: { subjectMetadata: {
+      subjects: [{ id: 1, subjectID: 'm1', states: [
+        { id: 11, age: '21', ageUnit: unit, weight: ' 2,5 ', weightUnit: unit },
+        { id: 12, age: '0.5', ageUnit: unit, relativeTimeValue: '3', relativeTimeUnit: unit },
+      ] }],
+      subjectGroups: [{ id: 2, name: 'G', groupState: { ageMin: '7', ageMinUnit: unit, ageMax: '1,5', ageMaxUnit: unit }, subjects: [] }],
+      tissueCollections: [{ id: 3, collectionID: 'C', collectionState: { ageMin: '10', ageMinUnit: unit }, samples: [] }],
+      tissueSamples: [{ id: 4, sampleID: 'ts', states: [{ id: 41, age: '4', ageUnit: unit, weight: '0,25', weightUnit: unit }] }],
+    } },
+  })
+  const stateOf = (type, label) => ofType(type).find(i => i[V + 'lookupLabel'] === label)
+  const first = stateOf('SubjectState', 'm1_state1')
+  const second = stateOf('SubjectState', 'm1_state2')
+  assert.equal(first[V + 'age'].value, 21)
+  assert.equal(first[V + 'weight'].value, 2.5)
+  assert.equal(second[V + 'age'].value, 0.5)
+  assert.equal(second[V + 'relativeTimeIndication'].value, 3)
+  assert.deepEqual([stateOf('SubjectGroupState', 'G_state')[V + 'age'].minValue, stateOf('SubjectGroupState', 'G_state')[V + 'age'].maxValue], [7, 1.5])
+  assert.equal(stateOf('TissueSampleCollectionState', 'C_state')[V + 'age'].minValue, 10)
+  const sampleState = stateOf('TissueSampleState', 'ts_state1')
+  assert.equal(sampleState[V + 'age'].value, 4)
+  assert.equal(sampleState[V + 'weight'].value, 0.25)
 })
