@@ -23,7 +23,7 @@ async function postArticle(article) {
   const response = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles`, {
     method: 'POST',
     body: JSON.stringify(article),
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Token token=${token}` },
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(`Zammad HTTP ${response.status}: ${JSON.stringify(data).slice(0, 300)}`)
