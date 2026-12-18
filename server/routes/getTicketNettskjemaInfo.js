@@ -12,11 +12,11 @@ const NETTSKJEMA_CLIENT  = process.env.NETTSKJEMA_CLIENT_ID
 const NETTSKJEMA_SECRET  = process.env.NETTSKJEMA_CLIENT_SECRET
 const NETTSKJEMA_ENDPOINT = process.env.TOKEN_ENDPOINT_URL
 
-const ZAMMAD_BASE        = 'https://support.humanbrainproject.eu'
+const ZAMMAD_BASE        = process.env.ZAMMAD_BASE_URL || 'https://support.ebrains.eu'   // Zammad moved from support.humanbrainproject.eu (it answers 301; fetch then drops the token on the redirect, which gave 403)
 const ZAMMAD_HEADERS     = {
   headers: new Headers({
     'Content-Type':  'application/json',
-    'Authorization': `Bearer ${ZAMMAD_TOKEN}`,
+    'Authorization': `Token token=${ZAMMAD_TOKEN}`,
     'Accept':        '*/*'
   })
 }
@@ -481,7 +481,7 @@ async function saveJsonToTicket(req, res) {
       body:    JSON.stringify(article),
       headers: {
         'Content-Type':  'application/json',
-        'Authorization': `Bearer ${ZAMMAD_TOKEN}`
+        'Authorization': `Token token=${ZAMMAD_TOKEN}`
       }
     })
 
@@ -546,7 +546,7 @@ async function saveDocxToTicket(req, res) {
     }
     const response = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles`, {
       method: 'POST', body: JSON.stringify(article),
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${ZAMMAD_TOKEN}` },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Token token=${ZAMMAD_TOKEN}` },
     })
     const responseData = await response.json().catch(() => ({}))
     if (response.ok) {

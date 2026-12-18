@@ -905,9 +905,8 @@ const StepsWizard = ({ externalFormData, onFormDataChange }) => {
       )}
 
       {loadState.status === 'done' && !collab.pending && (
-        <Alert type="info" showIcon closable style={{ margin: '4px 16px' }}
-          message="The form is prefilled"
-          description="The form is prefilled from your curation request and from the information that you submitted before. Please check it, add or change what is missing or wrong, and submit the form at the end." />
+        <Alert type="info" showIcon closable banner style={{ margin: '4px 16px', fontSize: 13, padding: '4px 12px' }}
+          message="Prefilled from your curation request and earlier submissions. Please check it, add or change what is missing, and submit at the end." />
       )}
 
       {loadState.status === 'partial' && (
