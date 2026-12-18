@@ -16,7 +16,7 @@ const ZAMMAD_BASE        = process.env.ZAMMAD_BASE_URL || 'https://support.ebrai
 const ZAMMAD_HEADERS     = {
   headers: new Headers({
     'Content-Type':  'application/json',
-    'Authorization': `Bearer ${ZAMMAD_TOKEN}`,
+    'Authorization': `Token token=${ZAMMAD_TOKEN}`,
     'Accept':        '*/*'
   })
 }
@@ -481,7 +481,7 @@ async function saveJsonToTicket(req, res) {
       body:    JSON.stringify(article),
       headers: {
         'Content-Type':  'application/json',
-        'Authorization': `Bearer ${ZAMMAD_TOKEN}`
+        'Authorization': `Token token=${ZAMMAD_TOKEN}`
       }
     })
 
@@ -546,7 +546,7 @@ async function saveDocxToTicket(req, res) {
     }
     const response = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles`, {
       method: 'POST', body: JSON.stringify(article),
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${ZAMMAD_TOKEN}` },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Token token=${ZAMMAD_TOKEN}` },
     })
     const responseData = await response.json().catch(() => ({}))
     if (response.ok) {
