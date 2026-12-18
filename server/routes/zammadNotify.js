@@ -9,7 +9,7 @@ import logger from '../logger.js'
 
 dotenv.config()
 
-const ZAMMAD_BASE = 'https://support.humanbrainproject.eu'
+const ZAMMAD_BASE = process.env.ZAMMAD_BASE_URL || 'https://support.ebrains.eu'   // Zammad moved from support.humanbrainproject.eu (it answers 301; fetch then drops the token on the redirect, which gave 403)
 const SUPPORT_EMAIL = process.env.ZAMMAD_SUPPORT_EMAIL || 'maya.kobchenko@medisin.uio.no'
 // ticket that carries the notification e-mails (default: the test_mayas_app ticket)
 const SUPPORT_TICKET_ID = parseInt(process.env.ZAMMAD_SUPPORT_TICKET_ID || '24211', 10)
@@ -23,7 +23,7 @@ async function postArticle(article) {
   const response = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles`, {
     method: 'POST',
     body: JSON.stringify(article),
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Token token=${token}` },
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(`Zammad HTTP ${response.status}: ${JSON.stringify(data).slice(0, 300)}`)
