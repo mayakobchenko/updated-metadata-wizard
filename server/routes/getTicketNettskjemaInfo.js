@@ -37,6 +37,17 @@ async function zammadGet(url) {
   }
 }
 
+// Ticket search answer -> { candidateIds, ticketsById }, whichever of the two shapes Zammad sends
+export function normaliseTicketSearch(searchData) {
+  if (Array.isArray(searchData)) {
+    const ticketsById = {}
+    for (const t of searchData) if (t && t.id !== undefined) ticketsById[t.id] = t
+    return { candidateIds: Object.keys(ticketsById).map(Number), ticketsById }
+  }
+  const ids = Array.isArray(searchData?.tickets) ? searchData.tickets : (searchData?.tickets != null ? [searchData.tickets] : [])
+  return { candidateIds: ids, ticketsById: searchData?.assets?.Ticket || {} }
+}
+
 const router = express.Router()
 
 // ── routes ────────────────────────────────────────────────────────────────────
@@ -157,13 +168,14 @@ async function getZammadInfo(req, res) {
     }
     const searchData = await searchResp.json()
 
-    const candidateIds = Array.isArray(searchData.tickets) ? searchData.tickets : [searchData.tickets]
-    const exactIds = candidateIds.filter(
-      id => String(searchData.assets?.Ticket?.[id]?.number) === cleanNumber
-    )
+    // Zammad answers the search in one of two shapes: { tickets: [ids], assets: { Ticket: { id: ticket } } }
+    // (older versions, or with expand=false) or a plain list of ticket objects (the new support.ebrains.eu).
+    const { candidateIds, ticketsById } = normaliseTicketSearch(searchData)
+    const exactIds = candidateIds.filter(id => String(ticketsById[id]?.number) === cleanNumber)
     logger.debug(`zammad search for ${cleanNumber}: candidates=${JSON.stringify(candidateIds)}, exact=${JSON.stringify(exactIds)}`)
 
     if (exactIds.length === 0) {
+      logger.warn(`Ticket ${cleanNumber} not found in the Zammad answer (${candidateIds.length} candidates, answer is ${Array.isArray(searchData) ? 'a list' : 'an object with keys ' + Object.keys(searchData || {}).join(',')})`)
       return res.status(404).json({ error: `Ticket number ${cleanNumber} not found in Zammad` })
     }
     if (exactIds.length > 1) {
@@ -171,7 +183,7 @@ async function getZammadInfo(req, res) {
     }
     const ticketId   = exactIds[0]
     logger.info(`zammad ticket id : ${ticketId}`)
-    const ticketInfo = searchData.assets.Ticket[ticketId]
+    const ticketInfo = ticketsById[ticketId]
 
     //const articleIds = ticketInfo.article_ids || []
     //need to sort articles ids 
