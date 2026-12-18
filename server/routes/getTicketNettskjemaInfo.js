@@ -12,7 +12,7 @@ const NETTSKJEMA_CLIENT  = process.env.NETTSKJEMA_CLIENT_ID
 const NETTSKJEMA_SECRET  = process.env.NETTSKJEMA_CLIENT_SECRET
 const NETTSKJEMA_ENDPOINT = process.env.TOKEN_ENDPOINT_URL
 
-const ZAMMAD_BASE        = 'https://support.humanbrainproject.eu'
+const ZAMMAD_BASE        = process.env.ZAMMAD_BASE_URL || 'https://support.ebrains.eu'   // Zammad moved from support.humanbrainproject.eu (it answers 301; fetch then drops the token on the redirect, which gave 403)
 const ZAMMAD_HEADERS     = {
   headers: new Headers({
     'Content-Type':  'application/json',
