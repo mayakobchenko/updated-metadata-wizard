@@ -16,9 +16,25 @@ const ZAMMAD_BASE        = process.env.ZAMMAD_BASE_URL || 'https://support.ebrai
 const ZAMMAD_HEADERS     = {
   headers: new Headers({
     'Content-Type':  'application/json',
-    'Authorization': `Token token=${ZAMMAD_TOKEN}`,
+    'Authorization': `Token token=${String(ZAMMAD_TOKEN || '').trim()}`,
     'Accept':        '*/*'
   })
+}
+
+// GET to Zammad with a time limit and a log line (status and time), so that a call that hangs
+// ends with a clear error instead of nothing in the log. Never logs the token.
+const ZAMMAD_TIMEOUT_MS = parseInt(process.env.ZAMMAD_TIMEOUT_MS || '30000', 10)
+async function zammadGet(url) {
+  const t0 = Date.now()
+  const shown = url.replace(ZAMMAD_BASE, '').split('?')[0]
+  try {
+    const resp = await fetch(url, { ...ZAMMAD_HEADERS, signal: AbortSignal.timeout(ZAMMAD_TIMEOUT_MS) })
+    logger.info(`Zammad GET ${shown} -> ${resp.status} in ${Date.now() - t0} ms`)
+    return resp
+  } catch (e) {
+    const why = e.name === 'TimeoutError' ? `no answer after ${ZAMMAD_TIMEOUT_MS} ms` : `${e.message}${e.cause?.code ? ' (' + e.cause.code + ')' : ''}`
+    throw new Error(`Zammad GET ${shown} failed: ${why}`)
+  }
 }
 
 const router = express.Router()
@@ -135,7 +151,7 @@ async function getZammadInfo(req, res) {
       return res.status(400).json({ error: 'TicketNumber must contain digits only' })
     }
     const searchUrl  = `${ZAMMAD_BASE}/api/v1/tickets/search?query=${encodeURIComponent(`number:${cleanNumber}`)}&limit=20`
-    const searchResp = await fetch(searchUrl, ZAMMAD_HEADERS)
+    const searchResp = await zammadGet(searchUrl)
     if (!searchResp.ok) {
       throw new Error(`Error searching for ticket: ${searchResp.status}`)
     }
@@ -181,13 +197,13 @@ async function getZammadInfo(req, res) {
     ]
 
     let articles = []
-    const byTicketResp = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles/by_ticket/${ticketId}`, ZAMMAD_HEADERS)
+    const byTicketResp = await zammadGet(`${ZAMMAD_BASE}/api/v1/ticket_articles/by_ticket/${ticketId}`)
     if (byTicketResp.ok) {
       articles = (await byTicketResp.json()).sort((x, y) => x.id - y.id)
     } else {
       logger.warn(`by_ticket lookup failed (${byTicketResp.status}); fetching ${articleIds.length} articles one by one`)
       for (const articleId of articleIds) {
-        const r = await fetch(`${ZAMMAD_BASE}/api/v1/ticket_articles/${articleId}`, ZAMMAD_HEADERS)
+        const r = await zammadGet(`${ZAMMAD_BASE}/api/v1/ticket_articles/${articleId}`)
         if (!r.ok) throw new Error(`Error fetching article ${articleId}: ${r.status}`)
         articles.push(await r.json())
       }
