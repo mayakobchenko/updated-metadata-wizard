@@ -34,6 +34,7 @@
     "react-dom": "^19.2.1",
     "react-jsonschema-form": "^1.8.1",
     "react-router-dom": "^6.30.3",
+    "read-excel-file": "^9.3.32",
     "uuid": "^11.1.0",
     "vite-express": "^0.20.0",
     "winston": "^3.17.0",
