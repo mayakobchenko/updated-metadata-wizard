@@ -3,7 +3,7 @@ import { Button } from 'antd'
 import { LoginOutlined } from '@ant-design/icons'
 
 // The welcome screen: metadata fields (title, ORCID, species, age ...) drift in from the left like the answers of a
-// form and settle as nodes of the growing graph on the right. That is what the wizard does: form answers become
+// form and settle as nodes of the growing graph around the centred card. That is what the wizard does: form answers become
 // the Knowledge Graph. Plain canvas, no library; a still picture for people who prefer reduced motion.
 const WORDS = ['title', 'ORCID', 'license', 'species', 'age', 'strain', 'author', 'technique', 'funding', 'sex',
   'Subject', 'TissueSample', 'DOI', 'handedness', 'embargo', 'custodian', 'weight', 'laterality', 'keywords', 'homepage']
@@ -25,7 +25,7 @@ function useGraphCanvas(ref) {
       canvas.width = w * dpr; canvas.height = h * dpr
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       const count = Math.round(Math.min(34, Math.max(14, (w * h) / 42000)))
-      nodes = Array.from({ length: count }, () => ({ x: rnd(w * 0.34, w), y: rnd(0, h), vx: rnd(-0.12, 0.12), vy: rnd(-0.12, 0.12), lit: 0, r: rnd(3, 6) }))
+      nodes = Array.from({ length: count }, () => ({ x: rnd(0, w), y: rnd(0, h), vx: rnd(-0.12, 0.12), vy: rnd(-0.12, 0.12), lit: 0, r: rnd(3, 6) }))
       chips = []
     }
 
@@ -36,9 +36,9 @@ function useGraphCanvas(ref) {
 
     const frame = () => {
       ctx.clearRect(0, 0, w, h)
-      for (const n of nodes) { // drift, bounce softly inside the right part of the screen
+      for (const n of nodes) { // drift, bounce softly inside the screen
         n.x += n.vx; n.y += n.vy
-        if (n.x < w * 0.3 || n.x > w) n.vx *= -1
+        if (n.x < 0 || n.x > w) n.vx *= -1
         if (n.y < 0 || n.y > h) n.vy *= -1
         n.lit = Math.max(0, n.lit - 0.006)
       }
