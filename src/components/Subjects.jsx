@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
-import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal } from 'antd'
+import { useState, useEffect, useRef, useMemo } from 'react'
+import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal, message } from 'antd'
 import { withoutKgIdentity, hasKgEntries, removalWarning } from './kgIdentity.js'
 import { blankCollection } from './requiredFields.js'
 import { DAYS_PER_UNIT, unitNameById, ageRangeOf } from './ageRange.js'
+import { buildFromTable, planImport, readTableFile, buildTemplateSheets } from './subjectsFileImport.js'
 
 const { Option } = Select
 const { TabPane } = Tabs
@@ -953,6 +954,12 @@ export default function Subjects({ form, onChange, data = {} }) {
   const [tissueCollections, setTissueCollections] = useState(data.subjectMetadata?.tissueCollections || [])
   const [tissueSamples, setTissueSamples]         = useState(data.subjectMetadata?.tissueSamples || [])
   const [tissueMode, setTissueMode]       = useState(data.subjectMetadata?.tissueCollections?.length ? 'collections' : 'flat')
+
+  // Prefill of the subjects from an Excel or CSV file (see subjectsFileImport.js)
+  const fileInputRef = useRef(null)
+  const [importFile, setImportFile] = useState(null)        // { name, table } while the import dialog is open
+  const [importHow, setImportHow] = useState('add')         // 'add' | 'replace', when the form already has subjects
+  const [importAgeUnit, setImportAgeUnit] = useState('')    // unit for ages that have none in the file
   // A draft that is imported while this step is open (the form was empty before): show the kind of content it has.
   const prevCounts = useRef({ subjects: data.subjectMetadata?.subjects?.length || 0, groups: data.subjectMetadata?.subjectGroups?.length || 0, collections: data.subjectMetadata?.tissueCollections?.length || 0 })
   useEffect(() => {
@@ -1416,6 +1423,68 @@ export default function Subjects({ form, onChange, data = {} }) {
       ...subjectsData.slice(i + 1)
     ]
     setSubjectData(u); emit({ subjects: u })
+  }
+
+  // ── prefill from an Excel / CSV file ──────────────────────────────────────
+  const importLookups = useMemo(() => ({
+    biosex, species, strain: strainData, handedness, agecategory,
+    disease: diseaseData, diseaseModel: diseaseModelData, subjectAttribute: subjectAttributeData,
+    ageUnits, weightUnits, timeUnits: ageUnits,
+  }), [biosex, species, strainData, handedness, agecategory, diseaseData, diseaseModelData, subjectAttributeData, allUnits])  // eslint-disable-line react-hooks/exhaustive-deps
+  const imported = useMemo(
+    () => (importFile ? buildFromTable(importFile.table, importLookups, { defaultAgeUnit: importAgeUnit }) : null),
+    [importFile, importLookups, importAgeUnit])
+  const isBlankSubject = (sub) => !String(sub.subjectID || '').trim() && (sub.states || []).every(st =>
+    !st.age && !st.ageCategory && !st.weight && !(st.disease || []).length && !(st.subjectAttribute || []).length && !st.additionalRemarks)
+  const existingSubjects = [...subjectsData, ...groups.flatMap(g => g.subjects || [])].filter(sub => !isBlankSubject(sub))
+  const existingHasKg = hasKgEntries([...subjectsData, ...groups])
+
+  const onImportFilePicked = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const table = await readTableFile(file)
+      setImportAgeUnit('')
+      setImportHow(existingSubjects.length ? 'add' : 'replace')
+      setImportFile({ name: file.name, table })
+    } catch (err) {
+      Modal.error({ title: 'The file could not be read', content: String(err.message || err) })
+    }
+  }
+
+  const applyImport = () => {
+    const built = buildFromTable(importFile.table, importLookups, { defaultAgeUnit: importAgeUnit })
+    if (built.fatal || !built.subjects.length) return
+    const how = existingSubjects.length ? importHow : 'replace'
+    const plan = planImport({ subjects: subjectsData, subjectGroups: groups }, built, how)
+    const importedIds = new Set(built.subjects.map(sub => sub.id))
+    const nextGroups = plan.subjectGroups.map(g => (g.subjects || []).some(sub => importedIds.has(sub.id)) ? recomputeGroupStateFromSubjects(g) : g)
+    const { flatSamples, collections } = clearSubjectIdFromSamples(tissueSamples, tissueCollections, plan.removedIds)
+    setSubjectData(plan.subjects)
+    setGroups(nextGroups)
+    setMode(plan.mode)
+    setTissueSamples(flatSamples)
+    setTissueCollections(collections)
+    emit({ subjects: plan.subjects, subjectGroups: nextGroups, tissueSamples: flatSamples, tissueCollections: collections })
+    setImportFile(null)
+    message.success(`${plan.added} subject${plan.added === 1 ? '' : 's'} imported${plan.skipped.length ? `, ${plan.skipped.length} skipped because the subject ID exists already` : ''}.`)
+  }
+
+  const downloadTemplate = async () => {
+    try {
+      const XLSX = await import('xlsx')
+      const sheets = buildTemplateSheets(importLookups)
+      const wb = XLSX.utils.book_new()
+      for (const [name, rows] of Object.entries(sheets)) {
+        const ws = XLSX.utils.aoa_to_sheet(rows)
+        ws['!cols'] = (rows[0] || []).map((_, ci) => ({ wch: Math.min(60, Math.max(14, ...rows.slice(0, 40).map(r => String(r[ci] ?? '').length))) }))
+        XLSX.utils.book_append_sheet(wb, ws, name)
+      }
+      XLSX.writeFile(wb, 'subjects_template.xlsx')
+    } catch (err) {
+      Modal.error({ title: 'The template could not be created', content: String(err.message || err) })
+    }
   }
 
   // ── group handlers ────────────────────────────────────────────────────────
@@ -2066,6 +2135,71 @@ export default function Subjects({ form, onChange, data = {} }) {
 
         {/* ══ SUBJECTS ══════════════════════════════════════════════════════ */}
         <TabPane tab="Subjects" key="subjects">
+          <div style={{ marginBottom: 14, padding: '10px 14px', border: '1px dashed #d9d9d9', borderRadius: 8, background: '#fafafa' }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Button onClick={() => fileInputRef.current?.click()}>Fill in from an Excel or CSV file</Button>
+              <Button type="link" onClick={downloadTemplate} style={{ padding: 0 }}>Download the template</Button>
+              <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.tsv,.txt" style={{ display: 'none' }} onChange={onImportFilePicked} data-testid="subjects-file-input" />
+            </div>
+            <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>
+              One row per subject and time point. The file is read in your browser and is not sent anywhere; you can edit everything afterwards.
+            </div>
+          </div>
+
+          <Modal
+            open={!!importFile}
+            title={`Import subjects from ${importFile?.name || ''}`}
+            onCancel={() => setImportFile(null)}
+            width={760}
+            okText={imported && !imported.fatal ? `Import ${imported.subjects.length} subject${imported.subjects.length === 1 ? '' : 's'}` : 'Import'}
+            okButtonProps={{ disabled: !imported || !!imported.fatal || !imported.subjects.length }}
+            onOk={applyImport}
+            cancelText="Cancel"
+          >
+            {imported?.fatal && <Alert type="error" showIcon message={imported.fatal} />}
+            {imported && !imported.fatal && (
+              <div>
+                <p style={{ marginBottom: 8 }}>
+                  {imported.subjects.length} subject{imported.subjects.length === 1 ? '' : 's'} with {imported.statesRead} time point{imported.statesRead === 1 ? '' : 's'}
+                  {imported.hasGroupColumn ? `, in ${imported.groups.length} group${imported.groups.length === 1 ? '' : 's'} (${imported.groups.map(g => g.name).join(', ')})` : ', as individual subjects'}.
+                </p>
+                {existingSubjects.length > 0 && (
+                  <Form.Item style={{ marginBottom: 10 }} label={<span style={LABEL_STYLE}>The form already has {existingSubjects.length} subject{existingSubjects.length === 1 ? '' : 's'}</span>}>
+                    <Radio.Group value={importHow} onChange={(e) => setImportHow(e.target.value)}>
+                      <Radio value="add">Add the subjects of the file (a subject ID that exists is skipped)</Radio>
+                      <Radio value="replace">Replace all subjects and groups</Radio>
+                    </Radio.Group>
+                  </Form.Item>
+                )}
+                {existingSubjects.length > 0 && importHow === 'replace' && existingHasKg && (
+                  <Alert type="warning" showIcon style={{ marginBottom: 10 }}
+                    message="Some of the subjects were loaded from the Knowledge Graph. Replacing them unlinks them from the dataset on submission; they are not deleted there." />
+                )}
+                {imported.problems.some(p => p.column === 'age_unit') && (
+                  <Form.Item style={{ marginBottom: 10 }} label={<span style={LABEL_STYLE}>Unit for the ages that have no unit in the file</span>}>
+                    <Select allowClear size="small" style={{ width: 200 }} placeholder="choose a unit" value={importAgeUnit || undefined}
+                      onChange={(v) => setImportAgeUnit(v || '')}>
+                      {ageUnits.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+                    </Select>
+                  </Form.Item>
+                )}
+                {imported.problems.length > 0 && (
+                  <Alert type="warning" showIcon style={{ marginBottom: 8 }}
+                    message={`${imported.problems.length} thing${imported.problems.length === 1 ? '' : 's'} to check. Values that are not recognised are left empty; you can fill them in the form afterwards.`}
+                    description={
+                      <div style={{ maxHeight: 220, overflowY: 'auto', fontSize: 12 }}>
+                        {imported.problems.slice(0, 100).map((p, i) => (
+                          <div key={i}>{p.line ? `Row ${p.line}` : 'Subject'} · {p.subject || '–'} · {p.column}: {p.message}</div>
+                        ))}
+                        {imported.problems.length > 100 && <div>… and {imported.problems.length - 100} more.</div>}
+                      </div>
+                    } />
+                )}
+                {imported.warnings.map((w, i) => <div key={i} style={{ fontSize: 12, color: '#888' }}>{w}</div>)}
+              </div>
+            )}
+          </Modal>
+
           <Form.Item label={<span style={LABEL_STYLE}>Are subjects organised into groups?</span>}>
             <Radio.Group value={mode} onChange={handleModeChange}>
               <Radio.Button value="flat">No — individual subjects</Radio.Button>
