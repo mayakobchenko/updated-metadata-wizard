@@ -34,16 +34,16 @@ export const COLUMNS = [
   { key: 'sinceunit', title: 'time_since_previous_unit', aliases: ['timesincepreviousunit', 'timesincepreviousstateunit'], help: 'Unit of the time since the previous time point.' },
 ]
 
-const headerKey = (h) => String(h ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
-const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+export const headerKey = (h) => String(h ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+export const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
 const loose = (s) => norm(s).replace(/[^a-z0-9]/g, '')
-const text = (v) => (v === null || v === undefined ? '' : String(v).trim())
-const parseNumber = (s) => {
+export const text = (v) => (v === null || v === undefined ? '' : String(v).trim())
+export const parseNumber = (s) => {
   const t = text(s).replace(',', '.')
   return /^-?\d+(\.\d+)?$/.test(t) ? t : null
 }
-const splitList = (s) => text(s).split(/[;|\n]/).map(x => x.trim()).filter(Boolean)
-const newId = () => Date.now() + Math.random()
+export const splitList = (s) => text(s).split(/[;|\n]/).map(x => x.trim()).filter(Boolean)
+export const newId = () => Date.now() + Math.random()
 
 // Same shapes as newSubject / newSubjectState / newGroup / newGroupState in Subjects.jsx
 const makeState = () => ({
@@ -71,7 +71,7 @@ export function findTerm(list = [], value) {
   return hit || null
 }
 
-const preview = (list, n = 8) => {
+export const preview = (list, n = 8) => {
   const names = list.map(t => t.name).filter(Boolean)
   return names.slice(0, n).join(', ') + (names.length > n ? ', …' : '')
 }
@@ -80,11 +80,14 @@ const preview = (list, n = 8) => {
 
 // CSV text -> rows of cells. Handles quotes, a BOM, and the delimiters , ; tab (Excel in Norway writes ;).
 export function tableFromCsvText(raw) {
-  const src = String(raw ?? '').replace(/^\uFEFF/, '')
+  let src = String(raw ?? '').replace(/^\uFEFF/, '')
+  // Excel's own hint "sep=," on the first line: it names the delimiter and is not a row
+  const sepHint = src.match(/^sep=(.)[ \t]*(\r\n|\n|\r|$)/i)
+  if (sepHint) src = src.slice(sepHint[0].length)
   const firstLine = src.split(/\r\n|\n|\r/, 1)[0] || ''
   const count = (ch) => (firstLine.match(new RegExp(ch === '\t' ? '\\t' : `\\${ch}`, 'g')) || []).length
   const delim = [';', '\t', ','].map(ch => [ch, count(ch)]).sort((a, b) => b[1] - a[1])[0]
-  const d = delim[1] > 0 ? delim[0] : ','
+  const d = sepHint ? sepHint[1] : (delim[1] > 0 ? delim[0] : ',')
   const rows = []
   let row = [], cell = '', inQuotes = false
   for (let i = 0; i < src.length; i++) {
@@ -108,15 +111,15 @@ export function decodeCsvBytes(bytes) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { return new TextDecoder('windows-1252').decode(bytes) }
 }
 
-// A File (browser) -> rows of cells. .xlsx: the sheet "Subjects", else the first sheet.
-export async function readTableFile(file) {
+// A File (browser) -> rows of cells. .xlsx: the sheet with the preferred name ("Subjects"), else the first sheet.
+export async function readTableFile(file, preferredSheet = 'subjects') {
   const name = String(file?.name || '').toLowerCase()
   const bytes = await file.arrayBuffer()
   if (name.endsWith('.csv') || name.endsWith('.txt') || name.endsWith('.tsv')) return tableFromCsvText(decodeCsvBytes(bytes))
   if (name.endsWith('.xlsx')) {
     const { default: readExcelFile } = await import('read-excel-file/universal-single-thread')
     const sheets = await readExcelFile(bytes)
-    const sheet = sheets.find(s => norm(s.sheet) === 'subjects') || sheets[0]
+    const sheet = sheets.find(s => norm(s.sheet) === preferredSheet) || sheets[0]
     if (!sheet) throw new Error('The file has no sheets.')
     return sheet.data
   }
@@ -347,6 +350,13 @@ export function planImport(existing = {}, built, how) {
 }
 
 // ─── the template (sheets as rows of cells) ──────────────────────────────────
+
+// rows of cells -> CSV text. The first line "sep=," makes Excel open the file with columns whatever the language of the
+// computer (Excel in Norway otherwise expects ;). The reader of this module skips that line.
+export function csvFromRows(rows) {
+  const q = (v) => { const t = String(v ?? ''); return /[",;\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
+  return '\uFEFFsep=,\r\n' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n'
+}
 
 export function buildTemplateSheets(lookups = {}) {
   const L = (k) => lookups[k] || []

@@ -10,6 +10,8 @@ const N = (names, extra = {}) => names.map(n => ({ identifier: `id-${n}`, name: 
 const lists = {
   sex: { biosex: N(['male', 'female']) }, species: { species: N(['Homo sapiens']) }, handedness: { handedness: N(['right handedness', 'left handedness']) },
   agecategory: { age_cat: N(['adult', 'late adult']) }, disease: { disease: N(['stroke']) }, diseasemodel: { diseaseModel: [] }, strain: { strain: [] },
+  tissuesampletype: { tissueSampleType: N(['tissue sample']) }, laterality: { laterality: N(['left', 'right']) },
+  origin: { origin: [{ identifier: 'id-brain', name: 'brain', definition: 'brain', originType: 'Organ' }] }, tissuesampleattribute: { tissueSampleAttribute: N(['fresh', 'fixed']) },
   subjectattribute: { subjectAttribute: N(['alive']) }, units: { units: N(['year', 'month', 'week', 'gram', 'kilogram']) },
 }
 ;(async () => {
@@ -38,7 +40,7 @@ const lists = {
 
   const dlg = () => page.getByRole('dialog', { name: /Import subjects from/ })
   const body = async () => page.locator('body').innerText()
-  ok('the button and the template link are there', /Fill in from an Excel or CSV file/.test(await body()) && /Download the template/.test(await body()))
+  ok('the button and the template link are there', /Fill in from an Excel or CSV file/.test(await body()) && /Download the Excel template/.test(await body()) && /Download the CSV template/.test(await body()))
   await page.locator('[data-testid=subjects-file-input]').setInputFiles(csv1); await page.waitForTimeout(800)
   let t = await dlg().innerText()
   ok('the preview counts the subjects, time points and groups', /3 subjects with 4 time points, in 2 groups \(controls, patients\)/.test(t), t.slice(0, 200).replace(/\n/g, ' | '))
@@ -64,7 +66,7 @@ const lists = {
   ok('sub-004 was added, sub-001 not twice', values2.includes('sub-004') && values2.filter(v => v === 'sub-001').length === 1)
   ok('the skipped subject is reported', /1 subject imported, 1 skipped/.test(t))
   // the template: downloads as .xlsx with the three sheets, and the examples are terms of the lists
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Download the template/ }).click()])
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Download the Excel template/ }).first().click()])
   const tpl = path.join(os.tmpdir(), 'tpl.xlsx'); await download.saveAs(tpl)
   const XLSX = require(path.join(process.cwd(), 'node_modules/xlsx'))
   const wb = XLSX.readFile(tpl)
@@ -77,5 +79,38 @@ const lists = {
   t = await dlg().innerText()
   ok('an .xlsx file is read in the browser: 2 subjects, 3 time points, no problems', /2 subjects with 3 time points, in 2 groups \(controls, patients\)/.test(t) && !/to check/.test(t), t.slice(0, 160).replace(/\n/g, ' | '))
   await page.screenshot({ path: '/tmp/import-xlsx.png' })
+  await dlg().getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(500)
+  // the CSV template downloads, begins with "sep=," and imports without problems
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Download the CSV template/ }).first().click()])
+  const tplCsv = path.join(os.tmpdir(), 'tpl.csv'); await dl2.saveAs(tplCsv)
+  ok('the CSV template starts with the sep= line', fs.readFileSync(tplCsv, 'utf8').replace(/^\uFEFF/, '').startsWith('sep=,'))
+  await page.locator('[data-testid=subjects-file-input]').setInputFiles(tplCsv); await page.waitForTimeout(1000)
+  t = await dlg().innerText()
+  ok('the CSV template can be imported again without problems', /2 subjects with 3 time points/.test(t) && !/to check/.test(t), t.slice(0, 120).replace(/\n/g, ' | '))
+  await dlg().getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(500)
+
+  // ── tissue samples: linked to the subjects of the form, in collections ──
+  await page.getByRole('tab', { name: 'Tissue Samples' }).click(); await page.waitForTimeout(800)
+  const tdlg = () => page.getByRole('dialog', { name: /Import tissue samples from/ })
+  const csv3 = path.join(os.tmpdir(), 'tissue1.csv')
+  fs.writeFileSync(csv3, 'sample_id;collection;subject_id;subject_timepoint;timepoint;type;origin;laterality;attribute;age;age_unit;remarks\n' +
+    'ts-1;brain A;sub-001;1;1;tissue sample;brain;left;fresh;1;hour;first\n' +
+    'ts-1;brain A;sub-001;1;2;tissue sample;brain;left;fixed;5;hour;second\n' +
+    'ts-2;brain A;sub-001;1;1;tissue sample;brain;right;fresh;;;\n' +
+    'ts-3;brain B;nobody;1;1;tissue sample;brain;;fresh;;;\n')
+  await page.locator('[data-testid=tissue-file-input]').setInputFiles(csv3); await page.waitForTimeout(900)
+  t = await tdlg().innerText()
+  ok('the tissue preview counts samples, time points and collections', /3 tissue samples with 4 time points, in 2 collections \(brain A, brain B\)/.test(t), t.slice(0, 160).replace(/\n/g, ' | '))
+  ok('the tissue preview reports the subject that is not in the form', /The subject "nobody" is not in the form/.test(t))
+  await page.screenshot({ path: '/tmp/import-tissue-preview.png' })
+  await tdlg().locator('.ant-btn-primary').click(); await page.waitForTimeout(1200)
+  const tv = await page.locator('input').evaluateAll(els => els.map(e => e.value))
+  t = await body()
+  ok('the samples and collections are in the form', ['ts-1', 'ts-2', 'ts-3', 'brain A', 'brain B'].every(v => tv.includes(v)), tv.filter(v => /^ts-|^brain/.test(v)).join(','))
+  ok('the tissue success message appears', /3 tissue samples imported/.test(t))
+  await page.screenshot({ path: '/tmp/import-tissue-done.png' })
+  const [dl3] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Download the CSV template/ }).last().click()])
+  const tcsv = path.join(os.tmpdir(), 'tpl-tissue.csv'); await dl3.saveAs(tcsv)
+  ok('the tissue CSV template has the sample_id column', /sample_id/.test(fs.readFileSync(tcsv, 'utf8')))
   await browser.close(); process.exit(out.some(r => r.startsWith('FAIL')) ? 1 : 0)
 })()

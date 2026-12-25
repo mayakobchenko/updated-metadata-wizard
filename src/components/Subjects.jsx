@@ -3,7 +3,8 @@ import { Form, Input, Select, Button, Radio, Tabs, Alert, Modal, message } from 
 import { withoutKgIdentity, hasKgEntries, removalWarning } from './kgIdentity.js'
 import { blankCollection } from './requiredFields.js'
 import { DAYS_PER_UNIT, unitNameById, ageRangeOf } from './ageRange.js'
-import { buildFromTable, planImport, readTableFile, buildTemplateSheets } from './subjectsFileImport.js'
+import { buildFromTable, planImport, readTableFile, buildTemplateSheets, csvFromRows } from './subjectsFileImport.js'
+import { buildTissueFromTable, planTissueImport, buildTissueTemplateSheets } from './tissueFileImport.js'
 
 const { Option } = Select
 const { TabPane } = Tabs
@@ -296,6 +297,57 @@ const confirmRemoval = (entry, warning, remove) => {
   if (!hasKgEntries(entry)) { remove(); return }
   Modal.confirm({ ...warning, okText: 'Remove', okButtonProps: { danger: true }, cancelText: 'Keep', onOk: remove })
 }
+
+// The dialog of a file import (subjects or tissue samples): what the file holds, add or replace, and what needs checking
+const ImportPreviewModal = ({
+  open, title, fileName, onCancel, onOk, fatal, count, okLabel, summary,
+  existingCount, existingLabel, how, setHow, addText, replaceText, kgWarning,
+  needsUnit, ageUnits, ageUnit, setAgeUnit, problems = [], warnings = [],
+}) => (
+  <Modal
+    open={open} title={`${title} ${fileName || ''}`} onCancel={onCancel} width={760} cancelText="Cancel"
+    okText={!fatal ? okLabel : 'Import'} okButtonProps={{ disabled: !!fatal || !count }} onOk={onOk}
+  >
+    {fatal && <Alert type="error" showIcon message={fatal} />}
+    {!fatal && (
+      <div>
+        <p style={{ marginBottom: 8 }}>{summary}</p>
+        {existingCount > 0 && (
+          <Form.Item style={{ marginBottom: 10 }} label={<span style={LABEL_STYLE}>The form already has {existingCount} {existingLabel}{existingCount === 1 ? '' : 's'}</span>}>
+            <Radio.Group value={how} onChange={(e) => setHow(e.target.value)}>
+              <Radio value="add">{addText}</Radio>
+              <Radio value="replace">{replaceText}</Radio>
+            </Radio.Group>
+          </Form.Item>
+        )}
+        {existingCount > 0 && how === 'replace' && kgWarning && (
+          <Alert type="warning" showIcon style={{ marginBottom: 10 }}
+            message={`Some of the ${existingLabel}s were loaded from the Knowledge Graph. Replacing them unlinks them from the dataset on submission; they are not deleted there.`} />
+        )}
+        {needsUnit && (
+          <Form.Item style={{ marginBottom: 10 }} label={<span style={LABEL_STYLE}>Unit for the ages that have no unit in the file</span>}>
+            <Select allowClear size="small" style={{ width: 200 }} placeholder="choose a unit" value={ageUnit || undefined} onChange={(v) => setAgeUnit(v || '')}>
+              {ageUnits.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
+            </Select>
+          </Form.Item>
+        )}
+        {problems.length > 0 && (
+          <Alert type="warning" showIcon style={{ marginBottom: 8 }}
+            message={`${problems.length} thing${problems.length === 1 ? '' : 's'} to check. Values that are not recognised are left empty; you can fill them in the form afterwards.`}
+            description={
+              <div style={{ maxHeight: 220, overflowY: 'auto', fontSize: 12 }}>
+                {problems.slice(0, 100).map((p, i) => (
+                  <div key={i}>{p.line ? `Row ${p.line}` : 'Entry'} · {p.subject || '–'} · {p.column}: {p.message}</div>
+                ))}
+                {problems.length > 100 && <div>… and {problems.length - 100} more.</div>}
+              </div>
+            } />
+        )}
+        {warnings.map((w, i) => <div key={i} style={{ fontSize: 12, color: '#888' }}>{w}</div>)}
+      </div>
+    )}
+  </Modal>
+)
 
 // ─── shared select props ─────────────────────────────────────────────────────
 
@@ -960,6 +1012,10 @@ export default function Subjects({ form, onChange, data = {} }) {
   const [importFile, setImportFile] = useState(null)        // { name, table } while the import dialog is open
   const [importHow, setImportHow] = useState('add')         // 'add' | 'replace', when the form already has subjects
   const [importAgeUnit, setImportAgeUnit] = useState('')    // unit for ages that have none in the file
+  const tissueFileInputRef = useRef(null)
+  const [tissueFile, setTissueFile] = useState(null)
+  const [tissueImportHow, setTissueImportHow] = useState('add')
+  const [tissueAgeUnit, setTissueAgeUnit] = useState('')
   // A draft that is imported while this step is open (the form was empty before): show the kind of content it has.
   const prevCounts = useRef({ subjects: data.subjectMetadata?.subjects?.length || 0, groups: data.subjectMetadata?.subjectGroups?.length || 0, collections: data.subjectMetadata?.tissueCollections?.length || 0 })
   useEffect(() => {
@@ -1471,20 +1527,73 @@ export default function Subjects({ form, onChange, data = {} }) {
     message.success(`${plan.added} subject${plan.added === 1 ? '' : 's'} imported${plan.skipped.length ? `, ${plan.skipped.length} skipped because the subject ID exists already` : ''}.`)
   }
 
-  const downloadTemplate = async () => {
+  // kind: 'subjects' | 'tissue'; format: 'xlsx' (with the lists of allowed values) | 'csv' (the table only)
+  const downloadTemplate = async (kind, format) => {
     try {
+      const sheets = kind === 'tissue' ? buildTissueTemplateSheets(tissueImportLookups) : buildTemplateSheets(importLookups)
+      const base = kind === 'tissue' ? 'tissue_samples_template' : 'subjects_template'
+      if (format === 'csv') {
+        const url = URL.createObjectURL(new Blob([csvFromRows(Object.values(sheets)[0])], { type: 'text/csv;charset=utf-8' }))
+        const a = document.createElement('a'); a.href = url; a.download = `${base}.csv`; document.body.appendChild(a); a.click(); a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+        return
+      }
       const XLSX = await import('xlsx')
-      const sheets = buildTemplateSheets(importLookups)
       const wb = XLSX.utils.book_new()
       for (const [name, rows] of Object.entries(sheets)) {
         const ws = XLSX.utils.aoa_to_sheet(rows)
         ws['!cols'] = (rows[0] || []).map((_, ci) => ({ wch: Math.min(60, Math.max(14, ...rows.slice(0, 40).map(r => String(r[ci] ?? '').length))) }))
         XLSX.utils.book_append_sheet(wb, ws, name)
       }
-      XLSX.writeFile(wb, 'subjects_template.xlsx')
+      XLSX.writeFile(wb, `${base}.xlsx`)
     } catch (err) {
       Modal.error({ title: 'The template could not be created', content: String(err.message || err) })
     }
+  }
+
+  // ── prefill the tissue samples from a file ────────────────────────────────
+  const tissueImportLookups = useMemo(() => ({
+    biosex, species, strain: strainData, laterality: lateralityData, tissueSampleType: tissueSampleTypeData, origin: originData,
+    tissueSampleAttribute: tissueSampleAttributeData, disease: diseaseData, diseaseModel: diseaseModelData,
+    ageUnits, weightUnits, timeUnits: ageUnits,
+  }), [biosex, species, strainData, lateralityData, tissueSampleTypeData, originData, tissueSampleAttributeData, diseaseData, diseaseModelData, allUnits])  // eslint-disable-line react-hooks/exhaustive-deps
+  const existingTissue = [...tissueSamples, ...tissueCollections.flatMap(c => c.samples || [])].filter(t => String(t.sampleID || '').trim())
+  const existingTissueHasKg = hasKgEntries([...tissueSamples, ...tissueCollections])
+  const tissueBuilt = useMemo(
+    () => (tissueFile ? buildTissueFromTable(tissueFile.table, tissueImportLookups, { defaultAgeUnit: tissueAgeUnit }) : null),
+    [tissueFile, tissueImportLookups, tissueAgeUnit])
+  const tissueHow = existingTissue.length ? tissueImportHow : 'replace'
+  const tissuePlan = useMemo(
+    () => (tissueBuilt && !tissueBuilt.fatal
+      ? planTissueImport({ subjects: subjectsData, subjectGroups: groups, tissueSamples, tissueCollections }, tissueBuilt, tissueHow, ageUnits)
+      : null),
+    [tissueBuilt, tissueHow, subjectsData, groups, tissueSamples, tissueCollections])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onTissueFilePicked = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const table = await readTableFile(file, 'tissue samples')
+      setTissueAgeUnit('')
+      setTissueImportHow(existingTissue.length ? 'add' : 'replace')
+      setTissueFile({ name: file.name, table })
+    } catch (err) {
+      Modal.error({ title: 'The file could not be read', content: String(err.message || err) })
+    }
+  }
+
+  const applyTissueImport = () => {
+    if (!tissuePlan || !tissueBuilt || !tissueBuilt.samples.length) return
+    const plan = tissuePlan
+    setTissueSamples(plan.tissueSamples)
+    setTissueCollections(plan.tissueCollections)
+    setSubjectData(plan.subjects)
+    setGroups(plan.subjectGroups)
+    setTissueMode(plan.mode === 'collections' ? 'collections' : 'flat')
+    emit({ tissueSamples: plan.tissueSamples, tissueCollections: plan.tissueCollections, subjects: plan.subjects, subjectGroups: plan.subjectGroups })
+    setTissueFile(null)
+    message.success(`${plan.added} tissue sample${plan.added === 1 ? '' : 's'} imported${plan.skipped.length ? `, ${plan.skipped.length} skipped because the sample ID exists already` : ''}.`)
   }
 
   // ── group handlers ────────────────────────────────────────────────────────
@@ -2138,7 +2247,8 @@ export default function Subjects({ form, onChange, data = {} }) {
           <div style={{ marginBottom: 14, padding: '10px 14px', border: '1px dashed #d9d9d9', borderRadius: 8, background: '#fafafa' }}>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
               <Button onClick={() => fileInputRef.current?.click()}>Fill in from an Excel or CSV file</Button>
-              <Button type="link" onClick={downloadTemplate} style={{ padding: 0 }}>Download the template</Button>
+              <Button type="link" onClick={() => downloadTemplate('subjects', 'xlsx')} style={{ padding: 0 }}>Download the Excel template</Button>
+              <Button type="link" onClick={() => downloadTemplate('subjects', 'csv')} style={{ padding: 0 }}>Download the CSV template</Button>
               <input ref={fileInputRef} type="file" accept=".xlsx,.csv,.tsv,.txt" style={{ display: 'none' }} onChange={onImportFilePicked} data-testid="subjects-file-input" />
             </div>
             <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>
@@ -2146,59 +2256,18 @@ export default function Subjects({ form, onChange, data = {} }) {
             </div>
           </div>
 
-          <Modal
-            open={!!importFile}
-            title={`Import subjects from ${importFile?.name || ''}`}
-            onCancel={() => setImportFile(null)}
-            width={760}
-            okText={imported && !imported.fatal ? `Import ${imported.subjects.length} subject${imported.subjects.length === 1 ? '' : 's'}` : 'Import'}
-            okButtonProps={{ disabled: !imported || !!imported.fatal || !imported.subjects.length }}
-            onOk={applyImport}
-            cancelText="Cancel"
-          >
-            {imported?.fatal && <Alert type="error" showIcon message={imported.fatal} />}
-            {imported && !imported.fatal && (
-              <div>
-                <p style={{ marginBottom: 8 }}>
-                  {imported.subjects.length} subject{imported.subjects.length === 1 ? '' : 's'} with {imported.statesRead} time point{imported.statesRead === 1 ? '' : 's'}
-                  {imported.hasGroupColumn ? `, in ${imported.groups.length} group${imported.groups.length === 1 ? '' : 's'} (${imported.groups.map(g => g.name).join(', ')})` : ', as individual subjects'}.
-                </p>
-                {existingSubjects.length > 0 && (
-                  <Form.Item style={{ marginBottom: 10 }} label={<span style={LABEL_STYLE}>The form already has {existingSubjects.length} subject{existingSubjects.length === 1 ? '' : 's'}</span>}>
-                    <Radio.Group value={importHow} onChange={(e) => setImportHow(e.target.value)}>
-                      <Radio value="add">Add the subjects of the file (a subject ID that exists is skipped)</Radio>
-                      <Radio value="replace">Replace all subjects and groups</Radio>
-                    </Radio.Group>
-                  </Form.Item>
-                )}
-                {existingSubjects.length > 0 && importHow === 'replace' && existingHasKg && (
-                  <Alert type="warning" showIcon style={{ marginBottom: 10 }}
-                    message="Some of the subjects were loaded from the Knowledge Graph. Replacing them unlinks them from the dataset on submission; they are not deleted there." />
-                )}
-                {imported.problems.some(p => p.column === 'age_unit') && (
-                  <Form.Item style={{ marginBottom: 10 }} label={<span style={LABEL_STYLE}>Unit for the ages that have no unit in the file</span>}>
-                    <Select allowClear size="small" style={{ width: 200 }} placeholder="choose a unit" value={importAgeUnit || undefined}
-                      onChange={(v) => setImportAgeUnit(v || '')}>
-                      {ageUnits.map(o => <Option key={o.identifier} value={o.identifier}>{o.name}</Option>)}
-                    </Select>
-                  </Form.Item>
-                )}
-                {imported.problems.length > 0 && (
-                  <Alert type="warning" showIcon style={{ marginBottom: 8 }}
-                    message={`${imported.problems.length} thing${imported.problems.length === 1 ? '' : 's'} to check. Values that are not recognised are left empty; you can fill them in the form afterwards.`}
-                    description={
-                      <div style={{ maxHeight: 220, overflowY: 'auto', fontSize: 12 }}>
-                        {imported.problems.slice(0, 100).map((p, i) => (
-                          <div key={i}>{p.line ? `Row ${p.line}` : 'Subject'} · {p.subject || '–'} · {p.column}: {p.message}</div>
-                        ))}
-                        {imported.problems.length > 100 && <div>… and {imported.problems.length - 100} more.</div>}
-                      </div>
-                    } />
-                )}
-                {imported.warnings.map((w, i) => <div key={i} style={{ fontSize: 12, color: '#888' }}>{w}</div>)}
-              </div>
-            )}
-          </Modal>
+          <ImportPreviewModal
+            open={!!importFile} title="Import subjects from" fileName={importFile?.name}
+            onCancel={() => setImportFile(null)} onOk={applyImport}
+            fatal={imported?.fatal} count={imported?.subjects?.length || 0}
+            okLabel={`Import ${imported?.subjects?.length || 0} subject${imported?.subjects?.length === 1 ? '' : 's'}`}
+            summary={imported && !imported.fatal ? `${imported.subjects.length} subject${imported.subjects.length === 1 ? '' : 's'} with ${imported.statesRead} time point${imported.statesRead === 1 ? '' : 's'}${imported.hasGroupColumn ? `, in ${imported.groups.length} group${imported.groups.length === 1 ? '' : 's'} (${imported.groups.map(g => g.name).join(', ')})` : ', as individual subjects'}.` : ''}
+            existingCount={existingSubjects.length} existingLabel="subject" how={importHow} setHow={setImportHow}
+            addText="Add the subjects of the file (a subject ID that exists is skipped)" replaceText="Replace all subjects and groups"
+            kgWarning={existingHasKg}
+            needsUnit={!!imported?.problems?.some(p => p.column === 'age_unit')} ageUnits={ageUnits} ageUnit={importAgeUnit} setAgeUnit={setImportAgeUnit}
+            problems={imported?.problems} warnings={imported?.warnings}
+          />
 
           <Form.Item label={<span style={LABEL_STYLE}>Are subjects organised into groups?</span>}>
             <Radio.Group value={mode} onChange={handleModeChange}>
@@ -2458,6 +2527,31 @@ export default function Subjects({ form, onChange, data = {} }) {
 
         {/* ══ TISSUE SAMPLES ════════════════════════════════════════════════ */}
         <TabPane tab="Tissue Samples" key="tissue">
+          <div style={{ marginBottom: 14, padding: '10px 14px', border: '1px dashed #d9d9d9', borderRadius: 8, background: '#fafafa' }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Button onClick={() => tissueFileInputRef.current?.click()}>Fill in from an Excel or CSV file</Button>
+              <Button type="link" onClick={() => downloadTemplate('tissue', 'xlsx')} style={{ padding: 0 }}>Download the Excel template</Button>
+              <Button type="link" onClick={() => downloadTemplate('tissue', 'csv')} style={{ padding: 0 }}>Download the CSV template</Button>
+              <input ref={tissueFileInputRef} type="file" accept=".xlsx,.csv,.tsv,.txt" style={{ display: 'none' }} onChange={onTissueFilePicked} data-testid="tissue-file-input" />
+            </div>
+            <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>
+              One row per tissue sample and time point. Fill in the subjects first: the samples are linked to them by subject_id. The file is read in your browser and is not sent anywhere.
+            </div>
+          </div>
+
+          <ImportPreviewModal
+            open={!!tissueFile} title="Import tissue samples from" fileName={tissueFile?.name}
+            onCancel={() => setTissueFile(null)} onOk={applyTissueImport}
+            fatal={tissueBuilt?.fatal} count={tissueBuilt?.samples?.length || 0}
+            okLabel={`Import ${tissueBuilt?.samples?.length || 0} tissue sample${tissueBuilt?.samples?.length === 1 ? '' : 's'}`}
+            summary={tissueBuilt && !tissueBuilt.fatal ? `${tissueBuilt.samples.length} tissue sample${tissueBuilt.samples.length === 1 ? '' : 's'} with ${tissueBuilt.statesRead} time point${tissueBuilt.statesRead === 1 ? '' : 's'}${tissueBuilt.hasCollectionColumn ? `, in ${tissueBuilt.collections.length} collection${tissueBuilt.collections.length === 1 ? '' : 's'} (${tissueBuilt.collections.map(c => c.collectionID).join(', ')})` : ', as individual samples'}.` : ''}
+            existingCount={existingTissue.length} existingLabel="tissue sample" how={tissueImportHow} setHow={setTissueImportHow}
+            addText="Add the samples of the file (a sample ID that exists is skipped)" replaceText="Replace all tissue samples and collections"
+            kgWarning={existingTissueHasKg}
+            needsUnit={!!tissueBuilt?.problems?.some(p => p.column === 'age_unit')} ageUnits={ageUnits} ageUnit={tissueAgeUnit} setAgeUnit={setTissueAgeUnit}
+            problems={tissueBuilt && !tissueBuilt.fatal ? [...tissueBuilt.problems, ...(tissuePlan?.problems || [])] : []} warnings={tissueBuilt?.warnings}
+          />
+
           <Form.Item
             label={<span style={LABEL_STYLE}>How many tissue samples do you have per subject?</span>}
             style={{ marginBottom: 12 }}
