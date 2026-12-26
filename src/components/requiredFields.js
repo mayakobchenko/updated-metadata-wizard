@@ -8,6 +8,12 @@ const TITLE_MAX = 110
 
 export const STEP = { dataset: 0, funding: 1, contributors: 2, experiments: 3, subjects: 4 }
 
+// Whether the text of a value field (age, weight, time since the previous time point, an age range) is a number. A comma
+// decimal separator counts as a dot. The upload writes such a value as a JSON number (to_number in
+// server/routes/python_scripts/python_upload_json.py, which reads numbers with the same pattern).
+const NUMBER_TEXT = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/
+export const isNumberText = (v) => NUMBER_TEXT.test(String(v ?? '').trim().replace(',', '.'))
+
 // What the Subjects step checks when it is left with Next, checked on the data: so a draft that is already complete
 // does not have to be walked through again. Returns the list of problems (empty = complete).
 // An entry that was added but never filled in (the form always keeps one empty row or collection, also after everything
@@ -61,6 +67,13 @@ export function subjectProblems(smRaw = {}) {
   add(n(sampleStates, x => has(x.relativeTimeValue) && !x.relativeTimeUnit), 'tissue sample state(s) with a time since the previous time point but no unit (Tissue Samples tab)')
   add(n(sampleStates, x => has(x.age) && !x.ageUnit), 'tissue sample state(s) with an age but no unit (Tissue Samples tab)')
   add(n(sampleStates, x => has(x.weight) && !x.weightUnit), 'tissue sample state(s) with a weight but no unit (Tissue Samples tab)')
+  const notNumber = (v) => has(v) && !isNumberText(v)
+  const valueFields = ['age', 'weight', 'relativeTimeValue']
+  add(n(states, x => valueFields.some(k => notNumber(x[k]))), 'subject state(s) with an age, weight or time since the previous time point that is not a number')
+  add(n(sampleStates, x => valueFields.some(k => notNumber(x[k]))), 'tissue sample state(s) with an age, weight or time since the previous time point that is not a number (Tissue Samples tab)')
+  const rangeNotNumber = (st) => notNumber(st?.ageMin) || notNumber(st?.ageMax)
+  add(n(groups, g => rangeNotNumber(g.groupState)), 'subject group(s) with an age range that is not a number')
+  add(n(collections, c => rangeNotNumber(c.collectionState)), 'tissue sample collection(s) with an age range that is not a number (Tissue Samples tab)')
   if (subjects.length) add(n([...(sm.tissueSamples || []), ...collections], linkIncomplete), 'tissue sample or collection(s) not linked to a subject (Tissue Samples tab)')
   return out
 }
