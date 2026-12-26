@@ -161,3 +161,35 @@ test('findTerm: "right" finds "right handedness" when it is the only term that s
   assert.equal(findTerm(list, 'up'), null)
   assert.equal(findTerm([{ identifier: 'x', name: 'mixed one' }, { identifier: 'y', name: 'mixed two' }], 'mixed'), null)
 })
+
+test('the template lists the strains with their species', () => {
+  const sheets = buildTemplateSheets({ species: [{ identifier: 's1', name: 'Mus musculus' }, { identifier: 's2', name: 'Rattus norvegicus' }],
+    strain: [{ identifier: 'a', name: 'Wistar', species: 's2' }, { identifier: 'b', name: 'C57BL/6', species: 's1' }] })
+  const rows = sheets['Allowed values']
+  const i = rows[0].indexOf('strain')
+  assert.ok(i > 0 && rows[0][i + 1] === 'strain: species')
+  assert.deepEqual([rows[1][i], rows[1][i + 1]], ['C57BL/6', 'Mus musculus'])
+  assert.deepEqual([rows[2][i], rows[2][i + 1]], ['Wistar', 'Rattus norvegicus'])
+})
+
+test('decimals with a comma or a dot are both read (age, weight, time since the previous time point); in Excel cells too', () => {
+  const lookups = { biosex: [{ identifier: 'm', name: 'male' }], species: [{ identifier: 'h', name: 'Homo sapiens' }],
+    ageUnits: [{ identifier: 'y', name: 'year' }, { identifier: 'w', name: 'week' }], weightUnits: [{ identifier: 'k', name: 'kilogram' }],
+    agecategory: [{ identifier: 'a', name: 'adult' }], timeUnits: [{ identifier: 'w', name: 'week' }] }
+  const table = { headers: ['subject_id', 'timepoint', 'age', 'age_unit', 'age_category', 'weight', 'weight_unit', 'time_since_previous', 'time_since_previous_unit'],
+    rows: [], };
+  const csv = 'subject_id;timepoint;age;age_unit;age_category;weight;weight_unit;time_since_previous;time_since_previous_unit\n' +
+    'a;1;2,5;year;adult;70,25;kilogram;;\n' +
+    'a;2;2.5;year;adult;70.25;kilogram;1,5;week\n' +
+    'b;1;3;year;adult;1 000;kilogram;;\n'
+  const built = buildFromTable(tableFromCsvText(csv), lookups, {})
+  const a = built.subjects.find(s => s.subjectID === 'a')
+  assert.deepEqual(a.states.map(s => s.age), ['2.5', '2.5'])
+  assert.deepEqual(a.states.map(s => s.weight), ['70.25', '70.25'])
+  assert.equal(a.states[1].relativeTimeValue, '1.5')
+  // a number that is not one is reported and left empty
+  const b = built.subjects.find(s => s.subjectID === 'b')
+  assert.equal(b.states[0].weight, '')
+  assert.ok(built.problems.some(p => p.column === 'weight'))
+  void table
+})

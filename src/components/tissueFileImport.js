@@ -9,7 +9,7 @@
 // Nothing that is not recognised is guessed: it is left empty and reported.
 //
 // Pure functions (no React, no browser).
-import { findTerm, headerKey, norm, text, parseNumber, splitList, newId, preview } from './subjectsFileImport.js'
+import { findTerm, strainRows, headerKey, norm, text, parseNumber, splitList, newId, preview } from './subjectsFileImport.js'
 import { ageRangeOf } from './ageRange.js'
 
 
@@ -382,8 +382,10 @@ export function buildTissueTemplateSheets(lookups = {}) {
   const lists = [['type', 'tissueSampleType'], ['origin', 'origin'], ['laterality', 'laterality'], ['sex', 'biosex'], ['species', 'species'],
     ['pathology', 'disease'], ['disease_model', 'diseaseModel'], ['attribute', 'tissueSampleAttribute'], ['age_unit', 'ageUnits'], ['weight_unit', 'weightUnits']]
   const height = Math.max(...lists.map(([, k]) => L(k).length), 0)
-  const allowed = [[...lists.map(([t]) => t), 'origin: type of the term']]
-  for (let i = 0; i < height; i++) allowed.push([...lists.map(([, k]) => L(k)[i]?.name || ''), L('origin')[i]?.originType || ''])
+  const strains = strainRows(lookups)
+  const rows = Math.max(height, strains.length)
+  const allowed = [[...lists.map(([t]) => t), 'origin: type of the term', 'strain', 'strain: species']]
+  for (let i = 0; i < rows; i++) allowed.push([...lists.map(([, k]) => L(k)[i]?.name || ''), L('origin')[i]?.originType || '', strains[i]?.[0] || '', strains[i]?.[1] || ''])
   const instructions = [
     ['How to fill the sheet "Tissue samples"'],
     [''],

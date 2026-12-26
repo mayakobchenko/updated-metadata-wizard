@@ -2269,7 +2269,7 @@ export default function Subjects({ form, onChange, data = {} }) {
             okLabel={`Import ${imported?.subjects?.length || 0} subject${imported?.subjects?.length === 1 ? '' : 's'}`}
             summary={imported && !imported.fatal ? `${imported.subjects.length} subject${imported.subjects.length === 1 ? '' : 's'} with ${imported.statesRead} time point${imported.statesRead === 1 ? '' : 's'}${imported.hasGroupColumn ? `, in ${imported.groups.length} group${imported.groups.length === 1 ? '' : 's'} (${imported.groups.map(g => g.name).join(', ')})` : ', as individual subjects'}.` : ''}
             existingCount={existingSubjects.length} existingLabel="subject" how={importHow} setHow={setImportHow}
-            addText="Add the subjects of the file (a subject ID that exists is skipped)" replaceText="Replace all subjects and groups"
+            addText="Add the subjects of the file to the ones in the form (a subject with an ID that is already in the form is not imported again; the one in the form stays as it is)" replaceText="Replace all subjects and groups"
             kgWarning={existingHasKg}
             needsUnit={!!imported?.problems?.some(p => p.column === 'age_unit')} ageUnits={ageUnits} ageUnit={importAgeUnit} setAgeUnit={setImportAgeUnit}
             problems={imported?.problems} warnings={imported?.warnings}
@@ -2552,7 +2552,7 @@ export default function Subjects({ form, onChange, data = {} }) {
             okLabel={`Import ${tissueBuilt?.samples?.length || 0} tissue sample${tissueBuilt?.samples?.length === 1 ? '' : 's'}`}
             summary={tissueBuilt && !tissueBuilt.fatal ? `${tissueBuilt.samples.length} tissue sample${tissueBuilt.samples.length === 1 ? '' : 's'} with ${tissueBuilt.statesRead} time point${tissueBuilt.statesRead === 1 ? '' : 's'}${tissueBuilt.hasCollectionColumn ? `, in ${tissueBuilt.collections.length} collection${tissueBuilt.collections.length === 1 ? '' : 's'} (${tissueBuilt.collections.map(c => c.collectionID).join(', ')})` : ', as individual samples'}.` : ''}
             existingCount={existingTissue.length} existingLabel="tissue sample" how={tissueImportHow} setHow={setTissueImportHow}
-            addText="Add the samples of the file (a sample ID that exists is skipped)" replaceText="Replace all tissue samples and collections"
+            addText="Add the samples of the file to the ones in the form (a sample with an ID that is already in the form is not imported again; the one in the form stays as it is)" replaceText="Replace all tissue samples and collections"
             kgWarning={existingTissueHasKg}
             needsUnit={!!tissueBuilt?.problems?.some(p => p.column === 'age_unit')} ageUnits={ageUnits} ageUnit={tissueAgeUnit} setAgeUnit={setTissueAgeUnit}
             problems={tissueBuilt && !tissueBuilt.fatal ? [...tissueBuilt.problems, ...(tissuePlan?.problems || [])] : []} warnings={tissueBuilt?.warnings}
