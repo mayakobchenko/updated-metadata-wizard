@@ -363,6 +363,14 @@ export function csvFromRows(rows) {
   return '\uFEFFsep=,\r\n' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n'
 }
 
+// the strains for the sheet "Allowed values": each with the species it belongs to (a strain only fits its species)
+export function strainRows(lookups = {}) {
+  const speciesName = (id) => ((lookups.species || []).find(x => x.identifier === id) || {}).name || ''
+  return (lookups.strain || [])
+    .map(t => [t.name || '', speciesName(t.species)])
+    .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
+}
+
 export function buildTemplateSheets(lookups = {}) {
   const L = (k) => lookups[k] || []
   const pick = (list, wanted) => (findTerm(list, wanted) || list[0] || {}).name || ''
@@ -382,8 +390,10 @@ export function buildTemplateSheets(lookups = {}) {
   const lists = [['sex', 'biosex'], ['species', 'species'], ['handedness', 'handedness'], ['age_category', 'agecategory'], ['age_unit', 'ageUnits'],
     ['weight_unit', 'weightUnits'], ['pathology', 'disease'], ['disease_model', 'diseaseModel'], ['attribute', 'subjectAttribute']]
   const height = Math.max(...lists.map(([, k]) => L(k).length), 0)
-  const allowed = [lists.map(([t]) => t)]
-  for (let i = 0; i < height; i++) allowed.push(lists.map(([, k]) => L(k)[i]?.name || ''))
+  const strains = strainRows(lookups)
+  const rows = Math.max(height, strains.length)
+  const allowed = [[...lists.map(([t]) => t), 'strain', 'strain: species']]
+  for (let i = 0; i < rows; i++) allowed.push([...lists.map(([, k]) => L(k)[i]?.name || ''), strains[i]?.[0] || '', strains[i]?.[1] || ''])
   const instructions = [
     ['How to fill the sheet "Subjects"'],
     [''],
