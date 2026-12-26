@@ -320,29 +320,25 @@ def nonempty(v):
     return s if s else None
 
 
-def normalize_numeric_value(raw):
+# A number as the Subjects step accepts it (isNumberText in src/components/requiredFields.js), after a comma decimal
+# separator is read as a dot.
+_NUMBER_TEXT = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
+_INTEGER_TEXT = re.compile(r"[+-]?\d+")
+
+
+def to_number(raw):
     """
-    Normalizes a user-entered numeric string for the KG: converts a comma
-    decimal separator (common in Norwegian/European input, e.g. "2,3") to a
-    dot ("2.3"). openMINDS' QuantitativeValue.value is typed as an XSD
-    decimal/float underneath, and XSD numeric literal syntax requires a
-    dot — a comma isn't valid there, so a value like "2,3" was being
-    silently rejected by the KG's schema validation for that one property,
-    while "2.4" (already dot-separated) passed through fine. Returns the
-    normalized string, or the original value unchanged if it still doesn't
-    look like a valid number after normalizing (so we don't silently mangle
-    something unexpected — the KG's own validation will surface that case
-    instead, same as it always has).
+    The value of a form field as a JSON number, which the value, minValue and
+    maxValue of openMINDS' QuantitativeValue and QuantitativeValueRange must
+    be: "3" gives 3, "2,3" and "2.3" give 2.3. The KG stores a string sent
+    there as a string. Text that is not a number is returned unchanged; the
+    Subjects step does not let it through (subjectProblems in
+    src/components/requiredFields.js).
     """
-    s = nonempty(raw)
-    if not s:
+    text = str(raw).strip().replace(",", ".")
+    if not _NUMBER_TEXT.fullmatch(text):
         return raw
-    normalized = s.replace(",", ".")
-    try:
-        float(normalized)
-        return normalized
-    except (ValueError, TypeError):
-        return raw
+    return int(text) if _INTEGER_TEXT.fullmatch(text) else float(text)
 
 
 def as_id_list(values):
@@ -1739,13 +1735,13 @@ def build_subject_instance(subject, group_uuid=None):
             state_node["age"] = {
                 "@type": f"{T}QuantitativeValue",
                 "unit":  {"@id": st["ageUnit"]},
-                "value": normalize_numeric_value(st["age"])
+                "value": to_number(st["age"])
             }
         if nonempty(st.get("weight", "")) and nonempty(st.get("weightUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["weight"] = {
                 "@type": f"{T}QuantitativeValue",
                 "unit":  {"@id": st["weightUnit"]},
-                "value": normalize_numeric_value(st["weight"])
+                "value": to_number(st["weight"])
             }
 
         # relativeTimeIndication ("N days/weeks/etc since the previous
@@ -1758,7 +1754,7 @@ def build_subject_instance(subject, group_uuid=None):
             rel_time = {
                 "@type": f"{T}QuantitativeValue",
                 "unit":  {"@id": st["relativeTimeUnit"]},
-                "value": normalize_numeric_value(st["relativeTimeValue"])
+                "value": to_number(st["relativeTimeValue"])
             }
 
         built_states.append((state_uuid, state_node, label, rel_time, nonempty(st.get("kgId"))))
@@ -2092,11 +2088,11 @@ if subject_metadata.get("subjectGroups"):
             if age_min or age_max:
                 age_range = {"@type": f"{T}QuantitativeValueRange"}
                 if age_min and nonempty(group_state_data.get("ageMinUnit", "")):
-                    age_range["minValue"] = normalize_numeric_value(age_min)
+                    age_range["minValue"] = to_number(age_min)
                     age_range["minValueUnit"] = {
                         "@id": group_state_data["ageMinUnit"]}
                 if age_max and nonempty(group_state_data.get("ageMaxUnit", "")):
-                    age_range["maxValue"] = normalize_numeric_value(age_max)
+                    age_range["maxValue"] = to_number(age_max)
                     age_range["maxValueUnit"] = {
                         "@id": group_state_data["ageMaxUnit"]}
                 if len(age_range) > 1:   # a value without a unit is not uploaded
@@ -2209,13 +2205,13 @@ def build_tissue_sample_instance(sample, collection_uuid=None):
             state_node["age"] = {
                 "@type": f"{T}QuantitativeValue",
                 "unit":  {"@id": st["ageUnit"]},
-                "value": normalize_numeric_value(st["age"])
+                "value": to_number(st["age"])
             }
         if nonempty(st.get("weight", "")) and nonempty(st.get("weightUnit", "")):   # no unit: not uploaded (no invented default)
             state_node["weight"] = {
                 "@type": f"{T}QuantitativeValue",
                 "unit":  {"@id": st["weightUnit"]},
-                "value": normalize_numeric_value(st["weight"])
+                "value": to_number(st["weight"])
             }
 
         rel_time = None
@@ -2223,7 +2219,7 @@ def build_tissue_sample_instance(sample, collection_uuid=None):
             rel_time = {
                 "@type": f"{T}QuantitativeValue",
                 "unit":  {"@id": st["relativeTimeUnit"]},
-                "value": normalize_numeric_value(st["relativeTimeValue"])
+                "value": to_number(st["relativeTimeValue"])
             }
 
         built_states.append((state_uuid, state_node, label, rel_time, nonempty(st.get("kgId"))))
@@ -2390,11 +2386,11 @@ for collection in subject_metadata.get("tissueCollections", []):
         if age_min or age_max:
             age_range = {"@type": f"{T}QuantitativeValueRange"}
             if age_min and nonempty(coll_state_data.get("ageMinUnit", "")):
-                age_range["minValue"] = normalize_numeric_value(age_min)
+                age_range["minValue"] = to_number(age_min)
                 age_range["minValueUnit"] = {
                     "@id": coll_state_data["ageMinUnit"]}
             if age_max and nonempty(coll_state_data.get("ageMaxUnit", "")):
-                age_range["maxValue"] = normalize_numeric_value(age_max)
+                age_range["maxValue"] = to_number(age_max)
                 age_range["maxValueUnit"] = {
                     "@id": coll_state_data["ageMaxUnit"]}
             if len(age_range) > 1:   # a value without a unit is not uploaded

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { subjectProblems, missingRequired, withoutBlankSpecimens } from '../src/components/requiredFields.js'
+import { subjectProblems, missingRequired, withoutBlankSpecimens, isNumberText } from '../src/components/requiredFields.js'
 const state = (o = {}) => ({ ageCategory: 'a', subjectAttribute: ['x'], ...o })
 const sub = (o = {}) => ({ id: 1, species: 's', states: [state()], ...o })
 test('complete subjects: no problems', () => assert.deepEqual(subjectProblems({ subjects: [sub(), sub({ id: 2 })] }), []))
@@ -56,4 +56,25 @@ test('an age or weight without a unit is a problem (issue #9)', () => {
 test('a time since the previous time point without a unit is a problem', () => {
   const sm = { subjects: [{ id: 1, species: 's', states: [{ id: 1, ageCategory: 'a', subjectAttribute: ['x'] }, { id: 2, ageCategory: 'a', subjectAttribute: ['x'], relativeTimeValue: '4' }] }] }
   assert.ok(subjectProblems(sm).some(p => /time since the previous time point but no unit/.test(p)))
+})
+
+test('isNumberText: whole and decimal numbers, with a dot or a comma', () => {
+  for (const v of ['21', ' 2.5 ', '2,5', '0', '-1', '.5', '3.', '1e3']) assert.ok(isNumberText(v), v)
+  for (const v of ['', 'P21', '3-4', '~10', 'nan', 'Infinity', '0x10', '2,5,1', '1 000']) assert.ok(!isNumberText(v), v)
+})
+
+test('an age, weight, time or age range that is not a number is a problem', () => {
+  const st = (o) => ({ id: 1, ageCategory: 'a', subjectAttribute: ['x'], ageUnit: 'u', weightUnit: 'u', relativeTimeUnit: 'u', ...o })
+  const subjects = (o) => ({ subjects: [{ id: 1, species: 's', states: [st(o)] }] })
+  const subjectLine = /subject state\(s\) with an age, weight or time since the previous time point that is not a number/
+  assert.ok(!subjectProblems(subjects({ age: '21', weight: '2,5', relativeTimeValue: '3' })).some(p => subjectLine.test(p)))
+  for (const o of [{ age: 'P21' }, { weight: '20g' }, { relativeTimeValue: '3-4' }]) {
+    assert.ok(subjectProblems(subjects(o)).some(p => subjectLine.test(p)), JSON.stringify(o))
+  }
+  const sample = { tissueSamples: [{ id: 2, type: 't', origin: 'o', states: [{ id: 3, tissueSampleAttribute: ['x'], age: 'P5', ageUnit: 'u' }] }] }
+  assert.ok(subjectProblems(sample).some(p => /tissue sample state\(s\) with an age, weight or time .* not a number/.test(p)))
+  const group = { subjectGroups: [{ id: 4, name: 'G', groupState: { ageMin: '3', ageMax: 'adult' }, subjects: [{ id: 5, species: 's', states: [st({})] }] }] }
+  assert.ok(subjectProblems(group).some(p => /subject group\(s\) with an age range that is not a number/.test(p)))
+  const collection = { tissueCollections: [{ id: 6, collectionID: 'C', collectionState: { ageMin: 'P7' }, samples: [] }] }
+  assert.ok(subjectProblems(collection).some(p => /tissue sample collection\(s\) with an age range that is not a number/.test(p)))
 })
