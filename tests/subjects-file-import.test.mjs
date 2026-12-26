@@ -152,3 +152,12 @@ test('the template: header = all columns, examples use real terms, an example fi
   assert.equal(r.problems.length, 0, JSON.stringify(r.problems))
   assert.equal(r.subjects.length, 2); assert.equal(r.groups.length, 2)
 })
+
+test('findTerm: "right" finds "right handedness" when it is the only term that starts so', async () => {
+  const { findTerm } = await import('../src/components/subjectsFileImport.js')
+  const list = [{ identifier: 'a', name: 'left handedness' }, { identifier: 'b', name: 'right handedness' }, { identifier: 'c', name: 'ambidextrous handedness' }]
+  assert.equal(findTerm(list, 'right').identifier, 'b')
+  assert.equal(findTerm(list, 'Ambidextrous').identifier, 'c')
+  assert.equal(findTerm(list, 'up'), null)
+  assert.equal(findTerm([{ identifier: 'x', name: 'mixed one' }, { identifier: 'y', name: 'mixed two' }], 'mixed'), null)
+})

@@ -68,6 +68,11 @@ export function findTerm(list = [], value) {
   let hit = list.find(t => norm(t.name) === n) || list.find(t => String(t.identifier) === v)
   if (!hit) hit = list.find(t => loose(t.name) === loose(v))
   if (!hit && /s$/i.test(v)) hit = list.find(t => loose(t.name) === loose(v.replace(/s$/i, '')))   // "years" -> "year"
+  // "right" -> "right handedness": the value is the beginning of one term only
+  if (!hit) {
+    const starts = list.filter(t => norm(t.name).startsWith(n + ' '))
+    if (starts.length === 1) hit = starts[0]
+  }
   return hit || null
 }
 
